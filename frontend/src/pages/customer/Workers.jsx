@@ -146,9 +146,7 @@ const Workers = () => {
       }
     };
 
-  useEffect(() => {
-    loadWorkers();
-  }, [category]);
+  useEffect(() => { const t = setTimeout(loadWorkers, 0); return () => clearTimeout(t); }, [category]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const categories =
     useMemo(() => {

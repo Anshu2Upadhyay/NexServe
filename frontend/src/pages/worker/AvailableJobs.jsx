@@ -4,18 +4,15 @@ import {
   MapPin,
   Power,
   RefreshCw,
-  Search,
 } from "lucide-react";
 
 import {
   useCallback,
   useEffect,
-  useMemo,
   useState,
 } from "react";
 
 import {
-  Link,
   useNavigate,
 } from "react-router-dom";
 
@@ -40,11 +37,6 @@ const AvailableJobs = () => {
   const [jobs, setJobs] =
     useState([]);
 
-  const [search, setSearch] =
-    useState("");
-
-  const [category, setCategory] =
-    useState("All");
 
   const [loading, setLoading] =
     useState(true);
@@ -199,7 +191,7 @@ const AvailableJobs = () => {
 
         return null;
       }
-    }, []);
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ===================================================
   // LOAD JOBS
@@ -221,13 +213,7 @@ const AvailableJobs = () => {
 
           const data =
             await workerJobService.getAvailableJobs(
-              {
-                category:
-                  category === "All"
-                    ? ""
-                    : category,
-                limit: 50,
-              }
+              { limit: 50 }
             );
 
           setJobs(
@@ -283,7 +269,7 @@ const AvailableJobs = () => {
           setRefreshing(false);
         }
       },
-      [category]
+      []
     );
 
   // ===================================================
@@ -567,58 +553,6 @@ const AvailableJobs = () => {
     };
 
   // ===================================================
-  // FILTER
-  // ===================================================
-
-  const filteredJobs =
-    useMemo(() => {
-      const text =
-        search
-          .toLowerCase()
-          .trim();
-
-      return jobs.filter(
-        (job) => {
-          if (!text) {
-            return true;
-          }
-
-          return (
-            job.title
-              ?.toLowerCase()
-              .includes(text) ||
-            job.category
-              ?.toLowerCase()
-              .includes(text) ||
-            job.description
-              ?.toLowerCase()
-              .includes(text) ||
-            job.location
-              ?.toLowerCase()
-              .includes(text)
-          );
-        }
-      );
-    }, [jobs, search]);
-
-  const categories =
-    useMemo(() => {
-      return [
-        "All",
-        ...Array.from(
-          new Set(
-            jobs
-              .map(
-                (job) =>
-                  job.category
-              )
-              .filter(Boolean)
-          )
-        ),
-      ];
-    }, [jobs]);
-
-  // ===================================================
   // RENDER
   // ===================================================
 
@@ -642,16 +576,16 @@ const AvailableJobs = () => {
           <section className="page-heading-row">
             <div>
               <span className="page-eyebrow">
-                WORKER MARKETPLACE
+                NEARBY REQUESTS
               </span>
 
               <h1>
-                Available Jobs
+                Jobs for you
               </h1>
 
               <p>
-                Nearby matching service
-                requests appear here.
+                Only requests matching your
+                trade appear here.
               </p>
             </div>
 
@@ -741,46 +675,10 @@ const AvailableJobs = () => {
             </div>
           )}
 
-          {/* FILTER */}
-
           <section className="jobs-toolbar">
-            <div className="jobs-search">
-              <Search size={17} />
-
-              <input
-                type="text"
-                placeholder="Search jobs..."
-                value={search}
-                onChange={(event) =>
-                  setSearch(
-                    event.target.value
-                  )
-                }
-              />
-            </div>
-
-            <select
-              value={category}
-              onChange={(event) =>
-                setCategory(
-                  event.target.value
-                )
-              }
-            >
-              {categories.map(
-                (item) => (
-                  <option
-                    key={item}
-                    value={item}
-                  >
-                    {item === "All"
-                      ? "All Services"
-                      : item}
-                  </option>
-                )
-              )}
-            </select>
-
+            <p className="jobs-match-note">
+              Matched to your trade and location. No need to search or choose a service.
+            </p>
             <button
               type="button"
               className="secondary-btn"
@@ -846,7 +744,7 @@ const AvailableJobs = () => {
                 Go Online
               </button>
             </div>
-          ) : filteredJobs.length ===
+          ) : jobs.length ===
             0 ? (
             <div className="jobs-page-empty">
               <div className="empty-job-icon">
@@ -860,9 +758,9 @@ const AvailableJobs = () => {
               </h3>
 
               <p>
-                Your backend is checking
-                skill, city and GPS
-                distance.
+                New requests matching your
+                trade will appear here
+                automatically.
               </p>
 
               <button
@@ -880,7 +778,7 @@ const AvailableJobs = () => {
             </div>
           ) : (
             <section className="my-jobs-list">
-              {filteredJobs.map(
+              {jobs.map(
                 (job) => (
                   <article
                     key={
@@ -922,7 +820,7 @@ const AvailableJobs = () => {
                         <div className="my-job-title-row">
                           <div>
                             <span className="job-category">
-                              {job.category}
+                              {job.category} service
                             </span>
 
                             <h2>
@@ -962,11 +860,6 @@ const AvailableJobs = () => {
                               0}
                           </span>
 
-                          <span>
-                            Skill:{" "}
-                            {job.requiredSkill ||
-                              job.category}
-                          </span>
                         </div>
                       </div>
                     </div>
@@ -989,7 +882,7 @@ const AvailableJobs = () => {
               opacity: 0.65,
             }}
           >
-            {filteredJobs.length} matching
+            {jobs.length} matching
             job(s) found
           </div>
         </main>
