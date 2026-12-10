@@ -85,9 +85,7 @@ const WorkerMyJobs = () => {
       []
     );
 
-  useEffect(() => {
-    loadJobs();
-  }, [loadJobs]);
+  useEffect(() => { const t = setTimeout(loadJobs, 0); return () => clearTimeout(t); }, [loadJobs]);
 
   const filteredJobs =
     useMemo(() => {

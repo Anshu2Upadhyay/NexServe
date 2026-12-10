@@ -6,7 +6,6 @@ import {
   MapPin,
   Navigation,
   Phone,
-  UserRound,
 } from "lucide-react";
 
 import {
@@ -24,6 +23,9 @@ import Navbar from "../../components/layout/Navbar";
 import Sidebar from "../../components/layout/Sidebar";
 import StatusBadge from "../../components/jobs/StatusBadge";
 import workerJobService from "../../services/workerJobService";
+import NexMap from "../../components/map/NexMap";
+import JobChat from "../../components/chat/JobChat";
+import { DEFAULT_SERVICE_AREA, fetchServiceArea } from "../../services/serviceArea";
 
 const WorkerJobDetails = () => {
   const { id } = useParams();
@@ -38,7 +40,10 @@ const WorkerJobDetails = () => {
   const [message, setMessage] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const [otp, setOtp] = useState("");
+  const [finalPrice, setFinalPrice] = useState("");
+  const [serviceArea, setServiceArea] = useState(DEFAULT_SERVICE_AREA);
 
+  useEffect(() => { fetchServiceArea().then(setServiceArea); }, []);
   useEffect(() => {
     let mounted = true;
 
@@ -247,6 +252,62 @@ const WorkerJobDetails = () => {
     }
   };
 
+  const handleFinalPrice = async () => {
+    const price = Number(finalPrice);
+    if (!Number.isFinite(price) || price <= 0) {
+      setError("Enter a valid final price.");
+      return;
+    }
+    if (!window.confirm(`Send the final price of ₹${price} to the customer? It cannot be changed later.`)) return;
+    try {
+      setActionLoading(true);
+      setError("");
+      await workerJobService.setFinalPrice(job.id, price);
+      setJob(await workerJobService.getJobById(job.id));
+      setMessage("Final bill sent. Mark the job complete, then the customer pays you directly.");
+    } catch (err) {
+      setError(err?.message || "Could not set the final price.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleComplete = async () => {
+    if (!window.confirm("Mark this job complete? The customer will then pay you directly.")) return;
+    try {
+      setActionLoading(true);
+      setError("");
+      setJob(await workerJobService.completeJob(job.id));
+      setMessage("Job marked complete. Waiting for customer payment.");
+    } catch (err) {
+      setError(err?.message || "Could not complete the job.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleConfirmPayment = async () => {
+    if (!window.confirm(`Confirm you received ₹${job.finalPrice} from the customer?`)) return;
+    try {
+      setActionLoading(true); setError("");
+      await workerJobService.confirmPayment(job.id);
+      setJob(await workerJobService.getJobById(job.id));
+      setMessage("Payment receipt confirmed.");
+    } catch (err) { setError(err?.message || "Could not confirm payment."); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleDisputePayment = async () => {
+    if (!window.confirm("Tell NexServe you did not receive this payment? Admin will review it.")) return;
+    try {
+      setActionLoading(true); setError("");
+      await workerJobService.disputePayment(job.id, "Worker says payment was not received");
+      setJob(await workerJobService.getJobById(job.id));
+      setMessage("Payment dispute recorded for admin review.");
+    } catch (err) { setError(err?.message || "Could not record the dispute."); }
+    finally { setActionLoading(false); }
+  };
+
   // ===================================================
   // LOADING
   // ===================================================
@@ -409,6 +470,16 @@ const WorkerJobDetails = () => {
             />
           </section>
 
+          {job?.location?.latitude != null && (
+            <div style={{ height: 300, borderRadius: 24, overflow: "hidden", marginBottom: 16, position: "relative" }}>
+              <NexMap
+                center={[job.location.latitude, job.location.longitude]}
+                markers={[{ id: "customer", latitude: job.location.latitude, longitude: job.location.longitude, kind: "customer", label: "Customer location" }]}
+                zoom={14}
+                serviceArea={serviceArea}
+              />
+            </div>
+          )}
           <div className="details-layout">
             <section className="details-main">
               <div className="details-card">
@@ -556,6 +627,9 @@ const WorkerJobDetails = () => {
             </section>
 
             <aside className="details-side">
+              {job?.assignedWorker && (
+                <JobChat jobId={id} otherName={job.customer?.name || "the customer"} />
+              )}
               <div className="details-card">
                 <div className="details-card-header">
                   <h2>
@@ -566,7 +640,7 @@ const WorkerJobDetails = () => {
                 <div className="summary-list">
                   <div>
                     <span>
-                      Category
+                      Service
                     </span>
 
                     <strong>
@@ -656,7 +730,7 @@ const WorkerJobDetails = () => {
                     onChange={(event) => setOtp(event.target.value)}
                     inputMode="numeric"
                     maxLength={4}
-                    placeholder="4-digit OTP"
+                    placeholder="4-digit OTP" className="nx-otp-input" aria-label="Customer start OTP"
                   />
                   <button
                     type="button"
@@ -668,8 +742,64 @@ const WorkerJobDetails = () => {
                   </button>
                 </div>
               ) : job?.status === "in_progress" ? (
-                <div className="dashboard-success">
-                  Service in progress. Live location sharing is off.
+                <div className="details-card">
+                  <strong>Work in progress</strong>
+                  <p>Live location sharing is off.</p>
+                  {!(job.finalPrice > 0) ? (
+                    <>
+                      <input
+                        value={finalPrice}
+                        onChange={(event) => setFinalPrice(event.target.value)}
+                        inputMode="numeric"
+                        placeholder="Final price ₹"
+                        aria-label="Final price"
+                      />
+                      <button
+                        type="button"
+                        className="accept-job-btn"
+                        onClick={handleFinalPrice}
+                        disabled={actionLoading}
+                      >
+                        Send final price
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div className="nx-bill-row"><span>Service charge</span><strong>₹{job.finalPrice}</strong></div>
+                      <div className="nx-bill-row"><span>Platform commission ({job.commissionPercent ?? 10}%)</span><strong>₹{job.commissionAmount ?? 0}</strong></div>
+                      <div className="nx-bill-row total"><span>Your earning</span><strong>₹{job.workerEarningAmount ?? job.finalPrice}</strong></div>
+                      <button type="button" className="accept-job-btn" onClick={handleComplete} disabled={actionLoading}>
+                        Mark job complete
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : job?.status === "completed" ? (
+                <div className="details-card">
+                  <strong>Payment</strong>
+                  <div className="nx-bill-row"><span>Customer pays you</span><strong>₹{job.finalPrice}</strong></div>
+                  <div className="nx-bill-row"><span>Commission ({job.commissionPercent ?? 10}%)</span><strong>₹{job.commissionAmount ?? 0}</strong></div>
+                  <div className="nx-bill-row total"><span>Your earning</span><strong>₹{job.workerEarningAmount ?? job.finalPrice}</strong></div>
+                  {job.paymentStatus === "paid" ? (
+                    <>
+                      <p className="nx-pay-status ok">Payment confirmed. Thank you.</p>
+                      <Link to={`/receipt/${job.id}`} className="secondary-btn full-width">View earning slip</Link>
+                    </>
+                  ) : job.paymentStatus === "awaiting_worker_confirmation" ? (
+                    <>
+                      <p className="nx-pay-status">Customer says they paid ₹{job.finalPrice} by {String(job.paymentMethod || "").toUpperCase()}. Confirm only if the money arrived.</p>
+                      <button type="button" className="accept-job-btn" onClick={handleConfirmPayment} disabled={actionLoading}>
+                        Yes, I received ₹{job.finalPrice}
+                      </button>
+                      <button type="button" className="secondary-btn full-width" onClick={handleDisputePayment} disabled={actionLoading}>
+                        I did not receive it
+                      </button>
+                    </>
+                  ) : job.paymentStatus === "disputed" ? (
+                    <p className="nx-pay-status bad">Payment dispute recorded. Admin will review it.</p>
+                  ) : (
+                    <p className="nx-pay-status">Waiting for the customer to pay you by cash or UPI.</p>
+                  )}
                 </div>
               ) : (
                 <div className="details-card">
