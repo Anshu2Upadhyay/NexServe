@@ -1,0 +1,30 @@
+/* Sprint 3: English UI, service-area geofence, worker redesign, documents, password reset */
+.nx-area-banner{display:flex;gap:8px;align-items:flex-start;margin:10px 0;padding:12px 14px;border-radius:16px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-weight:650;line-height:1.45}
+.nx-area-banner.ok{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}
+.nx-worker-home{position:relative;min-height:100dvh;background:#eef7f5;overflow:hidden}
+.nx-worker-map{position:absolute;inset:0;height:100dvh}
+.nx-worker-top{position:absolute;z-index:600;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;gap:10px;pointer-events:none}
+.nx-worker-top>*{pointer-events:auto}
+.nx-online-card{background:rgba(255,255,255,.96);border-radius:22px;padding:12px 14px;box-shadow:0 14px 36px rgba(15,45,42,.18);display:flex;align-items:center;gap:12px}
+.nx-online-card strong{display:block;font-size:17px}.nx-online-card small{color:#5b6b68}
+.nx-toggle{width:64px;height:36px;border:0;border-radius:999px;background:#cbd5e1;position:relative;cursor:pointer;flex:none}
+.nx-toggle::after{content:"";position:absolute;top:4px;left:4px;width:28px;height:28px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.25);transition:.2s}
+.nx-toggle.on{background:#0f766e}.nx-toggle.on::after{left:32px}
+.nx-worker-sheet{position:absolute;z-index:600;left:0;right:0;bottom:0;max-height:58dvh;overflow:auto;background:#fff;border-radius:28px 28px 0 0;padding:14px 18px 96px;box-shadow:0 -18px 44px rgba(15,45,42,.2)}
+.nx-worker-sheet h1{font-size:26px;margin:4px 0 4px;letter-spacing:-.02em}
+.nx-stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.nx-stat-card{background:linear-gradient(145deg,#f0fdfa,#ecfeff);border:1px solid #ccfbf1;border-radius:20px;padding:14px}
+.nx-stat-card small{color:#52706b;font-weight:700;text-transform:uppercase;letter-spacing:.04em;font-size:11px}
+.nx-stat-card strong{display:block;font-size:24px;margin-top:4px}
+.nx-worker-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.nx-worker-actions a{text-decoration:none}
+.nx-doc-card{border:1px solid #dbe7e4;border-radius:20px;padding:16px;background:#fff;margin:12px 0}
+.nx-doc-card h3{margin:0 0 6px}.nx-doc-card p{color:#5b6b68;line-height:1.5}
+.nx-doc-preview{width:100%;max-height:240px;object-fit:contain;border-radius:16px;background:#f8fafc;border:1px solid #e2e8f0}
+.nx-auth-wrap{min-height:100dvh;display:grid;place-items:center;padding:20px;background:radial-gradient(circle at top,#ccfbf1,#f8fafc 55%)}
+.nx-auth-card{width:min(430px,100%);background:#fff;border-radius:28px;padding:28px;box-shadow:0 24px 60px rgba(15,45,42,.16)}
+.nx-auth-card h1{margin:8px 0}.nx-auth-card p{color:#5b6b68;line-height:1.55}
+.nx-request-card{border-radius:28px!important;padding:22px!important}
+.nx-request-actions .nx-btn{min-height:56px;font-size:17px}
+.nx-otp-input{font-size:28px!important;letter-spacing:.35em;text-align:center;font-weight:800}
+@media(max-width:480px){.nx-worker-sheet{padding-left:16px;padding-right:16px}.nx-online-card{padding:10px 12px}}

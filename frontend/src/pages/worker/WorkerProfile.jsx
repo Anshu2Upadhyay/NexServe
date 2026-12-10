@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import Navbar from "../../components/layout/Navbar";
 import Sidebar from "../../components/layout/Sidebar";
 import { useAuth } from "../../context/AuthContext";
+import DocumentsPanel from "../../components/worker/DocumentsPanel";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -39,14 +40,6 @@ const SKILL_OPTIONS = [
   "Appliance Repair",
 ];
 
-const CATEGORY_OPTIONS = [
-  "Plumber",
-  "Electrician",
-  "AC Technician",
-  "Carpenter",
-  "Painter",
-  "Appliance Technician",
-];
 
 const WorkerProfile = () => {
   const { user, updateUser } = useAuth();
@@ -116,6 +109,7 @@ const WorkerProfile = () => {
         : [],
 
       experience: worker.experience ?? 0,
+      upiId: worker.upiId || "",
 
       rating: Number(worker.rating || 0),
 
@@ -136,6 +130,8 @@ const WorkerProfile = () => {
         worker.districtChangeUsed
       ),
 
+      documents: worker.documents || {},
+      verificationStatus: worker.verificationStatus || "pending",
       location: worker.location || {
         latitude: null,
         longitude: null,
@@ -164,9 +160,7 @@ const WorkerProfile = () => {
     }
   };
 
-  useEffect(() => {
-    loadProfile();
-  }, [user?.id]);
+  useEffect(() => { const t = setTimeout(loadProfile, 0); return () => clearTimeout(t); }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleChange = (event) => {
     const { name, value } = event.target;
@@ -234,6 +228,7 @@ const WorkerProfile = () => {
           phone: form.phone?.trim() || "",
           skills: form.skills,
           experience,
+          upiId: form.upiId?.trim() || "",
         }),
       });
 
@@ -438,10 +433,6 @@ const WorkerProfile = () => {
       Number(profile.location?.longitude)
     );
 
-  const cityChanged =
-    String(form.city || "").trim().toLowerCase() !==
-    String(profile.city || "").trim().toLowerCase();
-
   return (
     <div className="app-layout">
       <Sidebar
@@ -533,8 +524,7 @@ const WorkerProfile = () => {
                   <h2>{profile.name}</h2>
 
                   <span>
-                    {profile.category ||
-                      profile.skills?.[0] ||
+                    {profile.skills?.[0] ||
                       "Professional Worker"}
                   </span>
 
@@ -635,45 +625,17 @@ const WorkerProfile = () => {
 
                   <div className="profile-field">
                     <label>
-                      Primary Category
+                      Your trade
                     </label>
 
-                    {editing ? (
-                      <select
-                        name="category"
-                        value={
-                          form.category || ""
-                        }
-                        onChange={
-                          handleChange
-                        }
-                      >
-                        <option value="">
-                          Select category
-                        </option>
+                    <div className="profile-readonly">
+                      <BriefcaseBusiness
+                        size={15}
+                      />
 
-                        {CATEGORY_OPTIONS.map(
-                          (item) => (
-                            <option
-                              key={item}
-                              value={item}
-                            >
-                              {item}
-                            </option>
-                          )
-                        )}
-                      </select>
-                    ) : (
-                      <div className="profile-readonly">
-                        <BriefcaseBusiness
-                          size={15}
-                        />
-
-                        {profile.category ||
-                          profile.skills?.[0] ||
-                          "Not specified"}
-                      </div>
-                    )}
+                      {profile.skills?.[0] ||
+                        "Not specified"}
+                    </div>
                   </div>
 
                   <div className="profile-field">
@@ -705,6 +667,26 @@ const WorkerProfile = () => {
                         years
                       </div>
                     )}
+                  </div>
+
+                  <div className="profile-field">
+                    <label>
+                      UPI ID (optional)
+                    </label>
+                    {editing ? (
+                      <input
+                        name="upiId"
+                        value={form.upiId || ""}
+                        onChange={handleChange}
+                        placeholder="yourname@okbank"
+                        autoCapitalize="none"
+                      />
+                    ) : (
+                      <div className="profile-readonly">
+                        {profile.upiId || "Not added — customers will pay cash"}
+                      </div>
+                    )}
+                    <small>Shown only to your assigned customer at payment time.</small>
                   </div>
 
                   <div className="profile-field">
@@ -790,8 +772,11 @@ const WorkerProfile = () => {
 
                   <div className="profile-field full">
                     <label>
-                      Skills
+                      Your skills
                     </label>
+                    <small>
+                      You only receive requests that match your skills.
+                    </small>
 
                     {!editing ? (
                       <div className="profile-skills-edit">
@@ -959,7 +944,7 @@ const WorkerProfile = () => {
               </div>
 
               <div className="profile-skills-card">
-                <h3>My Skills</h3>
+                <h3>Your skills</h3>
 
                 <div>
                   {(profile.skills || [])
@@ -980,6 +965,7 @@ const WorkerProfile = () => {
               </div>
             </aside>
           </section>
+          <DocumentsPanel documents={profile.documents} verificationStatus={profile.verificationStatus} />
         </main>
       </div>
     </div>
