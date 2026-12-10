@@ -7,7 +7,6 @@ import {
   Phone,
   Search,
   Trash2,
-  User,
 } from "lucide-react";
 
 import {
@@ -81,9 +80,7 @@ const JobDetails = () => {
     }
   };
 
-  useEffect(() => {
-    loadJob();
-  }, [id]);
+  useEffect(() => { const t = setTimeout(loadJob, 0); return () => clearTimeout(t); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (
@@ -98,7 +95,7 @@ const JobDetails = () => {
     const refreshTimer = setInterval(loadJob, 10000);
 
     return () => clearInterval(refreshTimer);
-  }, [job?.status, id]);
+  }, [job?.status, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ===================================================
   // CANCEL

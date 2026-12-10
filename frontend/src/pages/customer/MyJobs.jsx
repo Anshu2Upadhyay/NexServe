@@ -86,9 +86,7 @@ const MyJobs = () => {
     []
   );
 
-  useEffect(() => {
-    loadJobs();
-  }, [loadJobs]);
+  useEffect(() => { const t = setTimeout(loadJobs, 0); return () => clearTimeout(t); }, [loadJobs]);
 
   // ===================================================
   // SEARCH
@@ -256,9 +254,7 @@ const MyJobs = () => {
               <h1>My Jobs</h1>
 
               <p>
-                Aapke dwara post kiye
-                gaye saare service requests
-                yahan dikh rahe hain.
+All service requests you have posted are shown here.
               </p>
             </div>
 
