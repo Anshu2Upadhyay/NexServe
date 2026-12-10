@@ -1,0 +1,38 @@
+services:
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongo-data:/data/db
+    ports:
+      - "27017:27017"
+  backend:
+    build: ./backend
+    environment:
+      PORT: 5000
+      MONGO_URI: mongodb://mongo:27017/nexserve
+      JWT_SECRET: ${JWT_SECRET:-local-dev-secret-change-me-123456}
+      CORS_ORIGIN: http://localhost:4173,http://127.0.0.1:4173
+      SERVICE_AREA_CITY: ${SERVICE_AREA_CITY:-Gorakhpur}
+      SERVICE_AREA_LAT: ${SERVICE_AREA_LAT:-26.7606}
+      SERVICE_AREA_LNG: ${SERVICE_AREA_LNG:-83.3732}
+      SERVICE_AREA_RADIUS_KM: ${SERVICE_AREA_RADIUS_KM:-15}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@nexserve.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    volumes:
+      - uploads:/app/uploads
+    ports:
+      - "5000:5000"
+    depends_on:
+      - mongo
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:5000/api
+    ports:
+      - "4173:80"
+    depends_on:
+      - backend
+volumes:
+  mongo-data:
+  uploads:
