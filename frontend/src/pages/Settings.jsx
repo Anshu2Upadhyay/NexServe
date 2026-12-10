@@ -70,7 +70,7 @@ const Settings = () => {
 
   useEffect(() => {
     if (!user) return;
-
+    queueMicrotask(() => {
     setProfile({
       name: user.name || "",
       email: user.email || "",
@@ -89,6 +89,7 @@ const Settings = () => {
           null,
       });
     }
+    });
   }, [user]);
 
   const getToken = () => {
@@ -151,12 +152,6 @@ const Settings = () => {
           body: JSON.stringify({
             name: profile.name.trim(),
             phone: profile.phone.trim(),
-            ...(role === "customer"
-              ? {
-                  city: profile.city.trim(),
-                  area: profile.area.trim(),
-                }
-              : {}),
           }),
         });
 
@@ -442,7 +437,7 @@ const Settings = () => {
           maximumAge: 0,
         }
       );
-    }, [profile, updateUser]);
+    }, [profile, updateUser]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleLogout = () => {
     logout();
@@ -489,23 +484,24 @@ const Settings = () => {
               <Field label="Email" name="email" value={profile.email} disabled />
               <Field label="Phone" name="phone" value={profile.phone} onChange={handleProfileChange} required />
               <Field
-                label="City"
+                label={role === "customer" ? "Detected city" : "City"}
                 name="city"
-                value={profile.city}
-                onChange={role === "customer" ? handleProfileChange : undefined}
-                disabled={role === "worker"}
-                required
+                value={profile.city || (role === "customer" ? "Detected when you book" : "")}
+                disabled
               />
               <Field
-                label="Area"
+                label={role === "customer" ? "Detected area" : "Area"}
                 name="area"
-                value={profile.area}
-                onChange={role === "customer" ? handleProfileChange : undefined}
-                disabled={role === "worker"}
-                required
+                value={profile.area || (role === "customer" ? "Detected when you book" : "")}
+                disabled
               />
             </div>
 
+            {role === "customer" && (
+              <p style={helperNote}>
+                Your city and area are detected automatically from GPS when you book. You never need to type them.
+              </p>
+            )}
             {role === "worker" && (
               <p style={helperNote}>
                 Worker address is permanent. Request changes from <a href="mailto:support@nexserve.local">Customer Care</a>.

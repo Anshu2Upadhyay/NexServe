@@ -14,6 +14,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
+import { reverseGeocode } from "../services/geocode";
 
 function RegisterPage() {
     const navigate = useNavigate();
@@ -80,40 +81,23 @@ function RegisterPage() {
                 setCoordinates({ latitude, longitude });
 
                 try {
-                    const response = await fetch(
-                        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&addressdetails=1`,
-                        { headers: { Accept: "application/json" } }
-                    );
-                    const data = await response.json();
-                    const address = data?.address || {};
-
-                    setForm((previous) => ({
-                        ...previous,
-                        city:
-                            address.city ||
-                            address.town ||
-                            address.village ||
-                            address.municipality ||
-                            address.county ||
-                            previous.city,
-                        area:
-                            address.suburb ||
-                            address.neighbourhood ||
-                            address.residential ||
-                            address.road ||
-                            previous.area,
-                    }));
+                    const place = await reverseGeocode(latitude, longitude);
+                    if (place) {
+                        setForm((previous) => ({
+                            ...previous,
+                            city: place.city || previous.city,
+                            area: place.area || previous.area,
+                        }));
+                    }
                 } catch {
-                    setError(
-                        "Location detected, but address could not be filled. Enter it manually."
-                    );
+                    // Location is auto-detected at booking time; nothing to type.
                 } finally {
                     setLocating(false);
                 }
             },
             () => {
                 setLocating(false);
-                setError("Please allow location access or enter address manually.");
+                setError("Location could not be detected. You can continue — NexServe detects your location when you book.");
             },
             { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
         );
@@ -155,19 +139,21 @@ function RegisterPage() {
             return;
         }
 
-        if (password.length < 4) {
+        if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
             setError(
-                "Password must contain at least 4 characters."
+                "Use at least 8 characters with one letter and one number."
             );
             return;
         }
 
-        if (!city) {
+        // Customers never type city/area; location is auto-detected
+        // when they book. Workers keep a home city/area on profile.
+        if (role === "worker" && !city) {
             setError("Please enter your city.");
             return;
         }
 
-        if (!area) {
+        if (role === "worker" && !area) {
             setError("Please enter your area.");
             return;
         }
@@ -382,6 +368,10 @@ function RegisterPage() {
                         </label>
 
 
+                        {/* CITY / AREA — worker profile only. Customers
+                            never type an area; GPS detects it at booking. */}
+                        {role === "worker" && (
+                            <>
                         {/* CITY */}
 
                         <label>
@@ -433,6 +423,9 @@ function RegisterPage() {
                             {locating ? "Detecting location..." : "Detect Address Automatically"}
                         </button>
 
+
+                            </>
+                        )}
 
                         {/* WORKER FIELDS */}
 

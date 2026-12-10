@@ -132,14 +132,6 @@ function LoginPage() {
             return;
         }
 
-        if (role === "admin") {
-            setError(
-                "Admin login is not available in the current backend."
-            );
-            return;
-        }
-
-
         try {
             setLoading(true);
 
@@ -183,23 +175,6 @@ function LoginPage() {
 
             navigate(
                 `/register?role=${role}`
-            );
-        };
-
-
-    const handleDemoLogin =
-        async () => {
-            setError("");
-
-            if (role === "admin") {
-                setError(
-                    "Admin login is not available in the current backend."
-                );
-                return;
-            }
-
-            setError(
-                "Demo login is disabled because authentication is connected to the backend. Please use a registered account."
             );
         };
 
@@ -437,37 +412,7 @@ function LoginPage() {
                     </div>
 
 
-                    {/* DIVIDER */}
-
-                    <div className="divider">
-                        <span>
-                            OR
-                        </span>
-                    </div>
-
-
-                    {/* DEMO */}
-
-                    <button
-                        className="demo-button"
-                        type="button"
-                        onClick={
-                            handleDemoLogin
-                        }
-                        disabled={
-                            loading
-                        }
-                    >
-                        Continue with Demo
-                        Account
-                    </button>
-
-
-                    <p className="demo-note">
-                        Use your registered
-                        NexServe account to
-                        sign in.
-                    </p>
+                    <p className="demo-note"><a href={`/forgot-password?role=${role}`}>Forgot your password?</a></p>
 
                 </section>
 
