@@ -1,7 +1,13 @@
+const mongoose = require("mongoose");
 const Worker = require("../models/Worker");
 const Job = require("../models/Job");
 const { getRequiredSkill } = require("../utils/skillMap");
 const { expireAndFinalizeDispatches } = require("../services/dispatchService");
+const { isInsideServiceArea, publicArea } = require("../services/serviceAreaService");
+const { parsePagination, paginationMeta } = require("../utils/pagination");
+const { safeMeta } = require("./workerDocumentController");
+const LedgerEntry = require("../models/LedgerEntry");
+const { publicLedgerEntry } = require("../services/ledgerService");
 
 
 // ======================================================
@@ -169,10 +175,12 @@ const getMyProfile = async (req, res) => {
             });
         }
 
-        return res.status(200).json({
-            success: true,
-            worker
-        });
+        const workerObj = worker.toObject();
+        workerObj.documents = {
+            profilePhoto: safeMeta(worker.profilePhoto),
+            identityDocument: safeMeta(worker.identityDocument),
+        };
+        return res.status(200).json({ success: true, worker: workerObj });
 
     } catch (error) {
         console.error("getMyProfile error:", error);
@@ -214,7 +222,8 @@ const updateMyProfile = async (req, res) => {
             name,
             phone,
             skills,
-            experience
+            experience,
+            upiId
         } = req.body;
 
         if (
@@ -306,6 +315,17 @@ const updateMyProfile = async (req, res) => {
         }
 
 
+        if (upiId !== undefined) {
+            const value = String(upiId).trim().toLowerCase();
+            if (value && !/^[a-z0-9._-]{2,}@[a-z]{2,}$/i.test(value)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Enter a valid UPI ID, for example yourname@okbank"
+                });
+            }
+            worker.upiId = value;
+        }
+
         await worker.save();
 
         const updatedWorker =
@@ -381,25 +401,6 @@ const updateAvailability = async (req, res) => {
         worker.isAvailable = isAvailable;
 
         await worker.save();
-
-        await Job.updateOne(
-            {
-                assignedWorker: worker._id,
-                status: {
-                    $in: ["on_the_way", "arrived"]
-                },
-                liveTrackingActive: true
-            },
-            {
-                $set: {
-                    workerLiveLocation: {
-                        latitude,
-                        longitude,
-                        updatedAt: new Date()
-                    }
-                }
-            }
-        );
 
         return res.status(200).json({
             success: true,
@@ -517,9 +518,15 @@ const getWorkerDashboard = async (req, res) => {
 
 
         let nearbyJobs = [];
+        const geofence = workerLocation ? await isInsideServiceArea(workerLocation.latitude, workerLocation.longitude) : null;
+        const startOfDay = new Date(); startOfDay.setHours(0,0,0,0);
+        const [todayAgg, todayJobs] = await Promise.all([
+            LedgerEntry.aggregate([{ $match: { worker: worker._id, type: "job_payment", status: { $in: ["paid", "settled"] }, paidAt: { $gte: startOfDay } } }, { $group: { _id: null, total: { $sum: "$workerAmount" }, count: { $sum: 1 } } }]),
+            Job.countDocuments({ assignedWorker: worker._id, createdAt: { $gte: startOfDay } }),
+        ]);
 
         if (
-            worker.isAvailable &&
+            worker.isAvailable && worker.verificationStatus === "approved" && geofence?.inside &&
             workerLocation &&
             Array.isArray(worker.skills) &&
             worker.skills.length > 0
@@ -609,19 +616,20 @@ const getWorkerDashboard = async (req, res) => {
                 completedJobs: worker.completedJobs,
                 isAvailable: worker.isAvailable,
                 location: worker.location,
-                districtChangeUsed:
-                    worker.districtChangeUsed
+                districtChangeUsed: worker.districtChangeUsed,
+                verificationStatus: worker.verificationStatus || "pending",
+                documents: { profilePhoto: safeMeta(worker.profilePhoto), identityDocument: safeMeta(worker.identityDocument) }
             },
 
             stats: {
-                acceptedJobs:
-                    worker.acceptedJobs,
-                completedJobs:
-                    worker.completedJobs,
-                rating:
-                    worker.rating
+                acceptedJobs: worker.acceptedJobs,
+                completedJobs: worker.completedJobs,
+                rating: worker.rating,
+                todayEarnings: todayAgg[0]?.total || 0,
+                todayCompletedJobs: todayAgg[0]?.count || 0,
+                todayJobs,
             },
-
+            serviceArea: geofence ? { ...publicArea(geofence.area), inside: geofence.inside, distanceKm: geofence.distanceKm === null ? null : Number(geofence.distanceKm.toFixed(2)) } : null,
             nearbyJobs
         });
 
@@ -644,49 +652,65 @@ const getWorkerDashboard = async (req, res) => {
 const getWorkerEarnings = async (req, res) => {
     try {
         const workerId = getWorkerId(req);
-
-        if (!workerId) {
-            return res.status(401).json({
-                success: false,
-                message: "Authentication required"
-            });
-        }
-
-        const jobs = await Job.find({
-            assignedWorker: workerId,
-            status: "completed",
-            paymentStatus: "paid"
-        })
-            .select(
-                "title category finalPrice paymentStatus transactionId paidAt updatedAt"
-            )
-            .sort({
-                updatedAt: -1
-            });
-
-
-        const totalEarnings = jobs.reduce(
-            (total, job) =>
-                total + Number(job.finalPrice || 0),
-            0
-        );
-
-
+        if (!workerId) return res.status(401).json({ success: false, message: "Authentication required" });
+        const pagination = parsePagination(req);
+        const paidFilter = { worker: workerId, type: { $in: ["job_payment", "visiting_charge"] }, status: { $in: ["paid", "settled"] } };
+        const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+        const startOfWeek = new Date(startOfDay); startOfWeek.setDate(startOfWeek.getDate() - 6);
+        const [entries, total, sums, todayAgg, weekAgg, pendingAgg] = await Promise.all([
+            LedgerEntry.find(paidFilter).populate("job", "title category")
+                .sort({ paidAt: -1, createdAt: -1 }).skip(pagination.skip).limit(pagination.limit),
+            LedgerEntry.countDocuments(paidFilter),
+            LedgerEntry.aggregate([
+                { $match: { worker: new mongoose.Types.ObjectId(workerId), type: { $in: ["job_payment", "visiting_charge"] }, status: { $in: ["paid", "settled"] } } },
+                { $group: { _id: null, gross: { $sum: "$grossAmount" }, commission: { $sum: "$commissionAmount" }, net: { $sum: "$workerAmount" } } },
+            ]),
+            LedgerEntry.aggregate([
+                { $match: { worker: new mongoose.Types.ObjectId(workerId), type: "job_payment", status: { $in: ["paid", "settled"] }, paidAt: { $gte: startOfDay } } },
+                { $group: { _id: null, net: { $sum: "$workerAmount" }, count: { $sum: 1 } } },
+            ]),
+            LedgerEntry.aggregate([
+                { $match: { worker: new mongoose.Types.ObjectId(workerId), type: "job_payment", status: { $in: ["paid", "settled"] }, paidAt: { $gte: startOfWeek } } },
+                { $group: { _id: null, net: { $sum: "$workerAmount" } } },
+            ]),
+            // Commission the worker still has to settle with NexServe
+            // (customer already paid the worker the full amount directly).
+            LedgerEntry.aggregate([
+                { $match: { worker: new mongoose.Types.ObjectId(workerId), type: "job_payment", status: "paid" } },
+                { $group: { _id: null, commissionDue: { $sum: "$commissionAmount" }, count: { $sum: 1 } } },
+            ]),
+        ]);
+        const jobs = entries.map((entry) => ({
+            _id: entry.job?._id || entry.job,
+            title: entry.job?.title || "Job",
+            category: entry.job?.category || "",
+            finalPrice: entry.grossAmount,
+            commissionAmount: entry.commissionAmount,
+            workerAmount: entry.workerAmount,
+            paymentMethod: entry.paymentMethod,
+            paymentStatus: entry.status,
+            invoiceNumber: entry.invoiceNumber,
+            paidAt: entry.paidAt,
+            updatedAt: entry.updatedAt,
+        }));
         return res.status(200).json({
             success: true,
-            totalEarnings,
+            totalEarnings: sums[0]?.net || 0,
+            grossEarnings: sums[0]?.gross || 0,
+            totalCommission: sums[0]?.commission || 0,
+            todayEarnings: todayAgg[0]?.net || 0,
+            todayJobs: todayAgg[0]?.count || 0,
+            weekEarnings: weekAgg[0]?.net || 0,
+            pendingSettlement: pendingAgg[0]?.commissionDue || 0,
+            pendingSettlementJobs: pendingAgg[0]?.count || 0,
             count: jobs.length,
-            jobs
+            pagination: paginationMeta(pagination, total),
+            jobs,
+            ledger: entries.map(publicLedgerEntry),
         });
-
     } catch (error) {
         console.error("getWorkerEarnings error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to load worker earnings",
-            error: error.message
-        });
+        return res.status(500).json({ success: false, message: "Failed to load worker earnings", error: error.message });
     }
 };
 
@@ -741,17 +765,23 @@ const searchWorkerJobs = async (req, res) => {
         }
 
 
+        const geofence = await isInsideServiceArea(workerLocation.latitude, workerLocation.longitude);
+        if (!geofence.inside) {
+            return res.status(200).json({ success: true, count: 0, jobs: [], code: "OUTSIDE_SERVICE_AREA",
+                message: `You are outside the service area. Move within ${geofence.area.radiusKm} km of ${geofence.area.city} to receive orders.` });
+        }
+        if (worker.verificationStatus !== "approved") {
+            return res.status(200).json({ success: true, count: 0, jobs: [], message: "Your profile is pending admin verification. Jobs unlock after approval." });
+        }
+
         // --------------------------------------------------
         // QUERY FILTERS
         // --------------------------------------------------
 
         const {
-            skill,
-            category,
             urgency,
             minPrice,
             maxPrice,
-            status = "posted",
             limit = 50
         } = req.query;
 
@@ -764,44 +794,12 @@ const searchWorkerJobs = async (req, res) => {
         };
 
 
-        // Status filter
-        if (
-            status &&
-            AVAILABLE_JOB_STATUSES.includes(
-                String(status).toLowerCase()
-            )
-        ) {
-            query.status = String(status).toLowerCase();
-        }
+        // All available statuses (posted/searching) are included;
+        // dispatched jobs must stay visible to matching workers.
 
 
-        // Skill filter
-        if (skill) {
-            query.$or = [
-                {
-                    requiredSkill: {
-                        $regex: String(skill),
-                        $options: "i"
-                    }
-                },
-                {
-                    category: {
-                        $regex: String(skill),
-                        $options: "i"
-                    }
-                }
-            ];
-        }
-
-
-        // Category filter
-        if (category) {
-            query.category = {
-                $regex: String(category),
-                $options: "i"
-            };
-        }
-
+        // Jobs are matched to the worker's own skills below.
+        // Workers cannot browse or filter by service category.
 
         // Urgency filter
         if (urgency) {
@@ -859,10 +857,7 @@ const searchWorkerJobs = async (req, res) => {
         }
 
 
-        const parsedLimit = Math.min(
-            Math.max(Number(limit) || 50, 1),
-            100
-        );
+        const pagination = parsePagination(req, Number(limit) || 20);
 
 
         const jobs = await Job.find(query)
@@ -873,7 +868,7 @@ const searchWorkerJobs = async (req, res) => {
             .sort({
                 createdAt: -1
             })
-            .limit(parsedLimit);
+            .limit(200);
 
         await Promise.all(
             jobs.map((job) => expireAndFinalizeDispatches(job._id))
@@ -942,12 +937,8 @@ const searchWorkerJobs = async (req, res) => {
             );
 
 
-        return res.status(200).json({
-            success: true,
-            count: filteredJobs.length,
-            radiusKm: SERVICE_RADIUS_KM,
-            jobs: filteredJobs
-        });
+        const pageJobs = filteredJobs.slice(pagination.skip, pagination.skip + pagination.limit);
+        return res.status(200).json({ success: true, count: pageJobs.length, radiusKm: SERVICE_RADIUS_KM, pagination: paginationMeta(pagination, filteredJobs.length), jobs: pageJobs });
 
     } catch (error) {
         console.error("searchWorkerJobs error:", error);

@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 
 const Notification = require("../models/Notification");
+const { parsePagination, paginationMeta } = require("../utils/pagination");
 
 
 // ======================================================
@@ -9,30 +10,15 @@ const Notification = require("../models/Notification");
 
 const getMyNotifications = async (req, res) => {
     try {
-        const notifications =
-            await Notification.find({
-                recipient: req.user.id
-            })
-                .populate(
-                    "job",
-                    "title status finalPrice paymentStatus"
-                )
-                .sort({
-                    createdAt: -1
-                });
-
-        const unreadCount =
-            notifications.filter(
-                notification =>
-                    !notification.isRead
-            ).length;
-
-        res.status(200).json({
-            success: true,
-            count: notifications.length,
-            unreadCount,
-            notifications
-        });
+        const pagination = parsePagination(req);
+        const filter = { recipient: req.user.id, recipientRole: req.user.role };
+        const [notifications, total, unreadCount] = await Promise.all([
+            Notification.find(filter).populate("job", "title status finalPrice paymentStatus")
+                .sort({ createdAt: -1 }).skip(pagination.skip).limit(pagination.limit),
+            Notification.countDocuments(filter),
+            Notification.countDocuments({ ...filter, isRead: false }),
+        ]);
+        res.status(200).json({ success: true, count: notifications.length, unreadCount, pagination: paginationMeta(pagination, total), notifications });
 
     } catch (error) {
         console.error(
