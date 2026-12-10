@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /customer/
+Disallow: /worker/
+Disallow: /notifications
+Disallow: /support
+Disallow: /settings
+Disallow: /transactions
+
+Sitemap: /sitemap.xml

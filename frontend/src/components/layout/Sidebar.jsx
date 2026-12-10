@@ -10,6 +10,7 @@ import {
   User,
   Users,
   Wallet,
+  LifeBuoy,
   X,
 } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
@@ -25,6 +26,7 @@ const Sidebar = ({ isOpen, onClose }) => {
     { label: "My Jobs", path: "/customer/my-jobs", icon: ClipboardList },
     { label: "Find Workers", path: "/workers", icon: Users },
     { label: "Transactions", path: "/transactions", icon: Wallet },
+    { label: "Support", path: "/support", icon: LifeBuoy },
     { label: "Settings", path: "/settings", icon: Settings },
   ];
 
@@ -34,6 +36,7 @@ const Sidebar = ({ isOpen, onClose }) => {
     { label: "My Jobs", path: "/worker/my-jobs", icon: ClipboardList },
     { label: "Earnings", path: "/worker/earnings", icon: Wallet },
     { label: "Profile", path: "/worker/profile", icon: User },
+    { label: "Support", path: "/support", icon: LifeBuoy },
     { label: "Settings", path: "/settings", icon: Settings },
   ];
 
@@ -43,6 +46,8 @@ const Sidebar = ({ isOpen, onClose }) => {
     { label: "Worker Verification", path: "/admin/worker-verification", icon: FileCheck2 },
     { label: "Jobs", path: "/admin/jobs", icon: BriefcaseBusiness },
     { label: "Reports", path: "/admin/reports", icon: BarChart3 },
+    { label: "Finance", path: "/admin/finance", icon: Wallet },
+    { label: "Support Queue", path: "/admin/support", icon: LifeBuoy },
     { label: "Transactions", path: "/transactions", icon: Wallet },
     { label: "Settings", path: "/settings", icon: Settings },
   ];

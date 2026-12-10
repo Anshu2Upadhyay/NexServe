@@ -66,12 +66,9 @@ const normalizeUser = (
     return null;
   }
 
-  const role =
-    rawUser.role === "worker"
-      ? "worker"
-      : rawUser.role === "customer"
-      ? "customer"
-      : fallbackRole;
+  const role = ["worker", "customer", "admin"].includes(rawUser.role)
+    ? rawUser.role
+    : fallbackRole;
 
   return {
     ...rawUser,
@@ -709,6 +706,7 @@ export const AuthProvider = ({
 // USE AUTH
 // =====================================================
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context =
     useContext(
