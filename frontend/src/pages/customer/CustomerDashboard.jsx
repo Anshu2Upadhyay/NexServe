@@ -128,9 +128,7 @@ const CustomerDashboard = () => {
     );
 
 
-    useEffect(() => {
-        loadDashboard();
-    }, [loadDashboard]);
+    useEffect(() => { const t = setTimeout(loadDashboard, 0); return () => clearTimeout(t); }, [loadDashboard]);
 
 
     // =====================================================

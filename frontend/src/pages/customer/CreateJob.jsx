@@ -539,17 +539,8 @@ const CreateJob = () => {
       return "Please describe the problem in at least 5 characters.";
     }
 
-    if (!form.location.trim()) {
-      return "Please enter the job location.";
-    }
-
-    if (!form.city.trim()) {
-      return "City could not be detected. Please set your city in Settings.";
-    }
-
-    if (!form.area.trim()) {
-      return "Area could not be detected. Please set your area in Settings.";
-    }
+    // City/area are auto-detected from GPS coordinates on the
+    // server. The customer never types an area.
 
     if (
       !form.minBudget ||
@@ -637,12 +628,6 @@ const CreateJob = () => {
 
           image: "",
 
-          city:
-            form.city.trim(),
-
-          area:
-            form.area.trim(),
-
           latitude:
             Number(
               coordinates.latitude
@@ -668,7 +653,7 @@ const CreateJob = () => {
               form.maxBudget
             ),
 
-          location:
+          landmark:
             form.location.trim(),
         };
 
@@ -951,7 +936,7 @@ const CreateJob = () => {
                         onChange={
                           handleChange
                         }
-                        placeholder="Use current location"
+                        placeholder="House / flat / landmark (optional)"
                       />
                     </div>
 
