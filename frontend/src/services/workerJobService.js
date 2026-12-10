@@ -37,7 +37,7 @@ const request = async (
     }
   );
 
-  let data = {};
+  let data;
 
   try {
     data = await response.json();
@@ -150,39 +150,17 @@ const workerJobService = {
   // ===================================================
 
   async getAvailableJobs({
-    category = "",
-    skill = "",
     limit = 50,
   } = {}) {
     const params =
       new URLSearchParams();
 
-    params.set(
-      "status",
-      "posted"
-    );
 
     params.set(
       "limit",
       String(limit)
     );
 
-    if (
-      category &&
-      category !== "All"
-    ) {
-      params.set(
-        "category",
-        category
-      );
-    }
-
-    if (skill) {
-      params.set(
-        "skill",
-        skill
-      );
-    }
 
     const data =
       await request(
@@ -245,7 +223,7 @@ const workerJobService = {
       ) || {}),
       id,
       _id: id,
-      status: data?.status || "in_progress",
+      status: data?.job?.status || data?.status || "accepted",
     };
   },
 
@@ -351,6 +329,27 @@ const workerJobService = {
       _id: id,
       status: data?.status || "in_progress",
     };
+  },
+  async setFinalPrice(id, finalPrice) {
+    const data = await request(`/jobs/${id}/final-price`, {
+      method: "PATCH",
+      body: JSON.stringify({ finalPrice: Number(finalPrice) }),
+    });
+    return data;
+  },
+
+  async confirmPayment(id) {
+    return request(`/jobs/${id}/payment/confirm`, { method: "PATCH", body: JSON.stringify({}) });
+  },
+  async disputePayment(id, reason) {
+    return request(`/jobs/${id}/payment/dispute`, { method: "PATCH", body: JSON.stringify({ reason }) });
+  },
+  async completeJob(id, notes = "") {
+    const data = await request(`/jobs/${id}/complete`, {
+      method: "PATCH",
+      body: JSON.stringify({ notes }),
+    });
+    return normalizeJob(data?.job || data?.data);
   },
 };
 

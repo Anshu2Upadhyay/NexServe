@@ -8,6 +8,8 @@ import {
 import { useAuth } from "../context/AuthContext";
 import LoginPage from "../pages/LoginPage";
 import RegisterPage from "../pages/RegisterPage";
+import ForgotPassword from "../pages/ForgotPassword";
+import ResetPassword from "../pages/ResetPassword";
 import Settings from "../pages/Settings";
 import Notifications from "../pages/Notifications";
 import Transactions from "../pages/Transactions";
@@ -16,10 +18,24 @@ import RoleSelection from "../pages/auth/RoleSelection";
 
 // Customer
 import CustomerDashboard from "../pages/customer/CustomerDashboard";
+import MapHome from "../pages/customer/MapHome";
+import TrackJob from "../pages/customer/TrackJob";
 import CreateJob from "../pages/customer/CreateJob";
 import MyJobs from "../pages/customer/MyJobs";
 import JobDetails from "../pages/customer/JobDetails";
 import Workers from "../pages/customer/Workers";
+
+// Admin
+import AdminDashboard from "../pages/admin/AdminDashboard";
+import AdminUsers from "../pages/admin/Users";
+import AdminJobs from "../pages/admin/Jobs";
+import AdminReports from "../pages/admin/Reports";
+import WorkerVerification from "../pages/admin/WorkerVerification";
+import AdminFinance from "../pages/admin/Finance";
+import Receipt from "../pages/Receipt";
+import Support from "../pages/Support";
+import AdminSupport from "../pages/admin/SupportQueue";
+import LegalPage from "../pages/LegalPage";
 
 // Worker
 import WorkerDashboard from "../pages/worker/WorkerDashboard";
@@ -47,7 +63,7 @@ const ProtectedRoute = ({ children, requiredRole }) => {
     if (requiredRole && user && user.role && user.role !== requiredRole) {
         return (
             <Navigate
-                to={`/${user.role === "worker" ? "worker" : "customer"}/dashboard`}
+                to={`/${user.role}/dashboard`}
                 replace
             />
         );
@@ -74,6 +90,11 @@ function AppRoutes() {
                 element={<RegisterPage />}
             />
 
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/privacy" element={<LegalPage />} />
+            <Route path="/terms" element={<LegalPage />} />
+            <Route path="/refund-policy" element={<LegalPage />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
             <Route
                 path="/role-selection"
                 element={<RoleSelection />}
@@ -88,7 +109,34 @@ function AppRoutes() {
                 path="/customer/dashboard"
                 element={
                     <ProtectedRoute requiredRole="customer">
+                        <MapHome />
+                    </ProtectedRoute>
+                }
+            />
+
+            <Route
+                path="/customer/home"
+                element={
+                    <ProtectedRoute requiredRole="customer">
+                        <MapHome />
+                    </ProtectedRoute>
+                }
+            />
+
+            <Route
+                path="/customer/overview"
+                element={
+                    <ProtectedRoute requiredRole="customer">
                         <CustomerDashboard />
+                    </ProtectedRoute>
+                }
+            />
+
+            <Route
+                path="/customer/track/:id"
+                element={
+                    <ProtectedRoute requiredRole="customer">
+                        <TrackJob />
                     </ProtectedRoute>
                 }
             />
@@ -190,6 +238,19 @@ function AppRoutes() {
 
 
             {/* =========================
+                ADMIN
+            ========================= */}
+
+            <Route path="/admin/dashboard" element={<ProtectedRoute requiredRole="admin"><AdminDashboard /></ProtectedRoute>} />
+            <Route path="/admin/users" element={<ProtectedRoute requiredRole="admin"><AdminUsers /></ProtectedRoute>} />
+            <Route path="/admin/jobs" element={<ProtectedRoute requiredRole="admin"><AdminJobs /></ProtectedRoute>} />
+            <Route path="/admin/reports" element={<ProtectedRoute requiredRole="admin"><AdminReports /></ProtectedRoute>} />
+            <Route path="/admin/finance" element={<ProtectedRoute requiredRole="admin"><AdminFinance /></ProtectedRoute>} />
+            <Route path="/admin/support" element={<ProtectedRoute requiredRole="admin"><AdminSupport /></ProtectedRoute>} />
+            <Route path="/receipt/:id" element={<ProtectedRoute><Receipt /></ProtectedRoute>} />
+            <Route path="/admin/worker-verification" element={<ProtectedRoute requiredRole="admin"><WorkerVerification /></ProtectedRoute>} />
+
+            {/* =========================
                 COMMON PAGES
             ========================= */}
 
@@ -207,6 +268,15 @@ function AppRoutes() {
                 element={
                     <ProtectedRoute>
                         <Notifications />
+                    </ProtectedRoute>
+                }
+            />
+
+            <Route
+                path="/support"
+                element={
+                    <ProtectedRoute>
+                        <Support />
                     </ProtectedRoute>
                 }
             />

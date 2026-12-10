@@ -27,7 +27,7 @@ const request = async (endpoint, options = {}) => {
     }
   );
 
-  let data = {};
+  let data;
 
   try {
     data = await response.json();
@@ -197,11 +197,12 @@ const formatTransactionDate = (value) => {
 const normalizeTransaction = (job, type) => {
   const isEarning = type === "Earning";
   const amount = Number(
-    job.finalPrice ||
-      job.workerQuote ||
-      job.estimatedMaxPrice ||
-      job.estimatedMinPrice ||
-      0
+    (isEarning ? job.workerAmount : null) ??
+      (job.finalPrice ||
+        job.workerQuote ||
+        job.estimatedMaxPrice ||
+        job.estimatedMinPrice ||
+        0)
   );
 
   return {
@@ -211,7 +212,7 @@ const normalizeTransaction = (job, type) => {
     job: job.title || "Untitled Job",
     type,
     amount,
-    method: job.paymentMethod || (isEarning ? "-" : "mock"),
+    method: job.paymentMethod || "-",
     status:
       job.paymentStatus === "paid"
         ? "Completed"
@@ -253,8 +254,8 @@ const jobService = {
         "/workers/earnings"
       );
 
-      const jobs = Array.isArray(data?.earnings?.jobs)
-        ? data.earnings.jobs
+      const jobs = Array.isArray(data?.jobs)
+        ? data.jobs
         : [];
 
       return jobs.map((job) =>
@@ -272,7 +273,7 @@ const jobService = {
 
     return jobs
       .filter((job) =>
-        ["pending", "paid"].includes(
+        ["pending", "paid", "awaiting_worker_confirmation", "disputed"].includes(
           job.paymentStatus
         )
       )
