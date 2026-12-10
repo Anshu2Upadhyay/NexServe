@@ -50,3 +50,7 @@ desktop.ini
 *.njsproj
 *.sln
 *.sw?
+
+# Private uploads
+uploads/
+backend/uploads/

@@ -70,6 +70,14 @@ def predict():
             [description]
         )[0]
 
+        # Confidence from class probabilities when available.
+        confidence = 0.5
+        try:
+            probabilities = category_model.predict_proba([description])[0]
+            confidence = float(max(probabilities))
+        except Exception:
+            pass
+
         required_skill = skill_model.predict(
             [description]
         )[0]
@@ -83,7 +91,8 @@ def predict():
             "prediction": {
                 "category": category,
                 "requiredSkill": required_skill,
-                "difficulty": difficulty
+                "difficulty": difficulty,
+                "confidence": round(confidence, 4)
             }
         })
 

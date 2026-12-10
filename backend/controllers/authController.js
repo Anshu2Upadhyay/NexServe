@@ -5,6 +5,9 @@ const Worker = require("../models/Worker");
 const Admin = require("../models/Admin");
 const generateToken = require("../utils/generateToken");
 const debugLog = require("../utils/debugLog");
+const crypto = require("crypto");
+const { isEmail, isPhone, passwordError, cleanString, validCoordinates } = require("../utils/validation");
+const { sendPasswordResetEmail } = require("../services/emailService");
 
 // =====================================================
 // HELPERS
@@ -45,13 +48,13 @@ const registerCustomer = async (req, res) => {
             longitude,
         } = req.body;
 
+        // Customers never type city/area: location is auto-detected
+        // from GPS at booking time. city/area are optional here.
         if (
             !name ||
             !email ||
             !phone ||
-            !password ||
-            !city ||
-            !area
+            !password
         ) {
             return res.status(400).json({
                 success: false,
@@ -65,6 +68,14 @@ const registerCustomer = async (req, res) => {
 
         const normalizedPhone =
             normalizePhone(phone);
+        if (!isEmail(normalizedEmail) || !isPhone(normalizedPhone)) {
+            return res.status(400).json({ success: false, message: "Valid email and phone number are required" });
+        }
+        const pwError = passwordError(password);
+        if (pwError) return res.status(400).json({ success: false, message: pwError });
+        if ((latitude !== undefined && latitude !== null && latitude !== "") || (longitude !== undefined && longitude !== null && longitude !== "")) {
+            if (!validCoordinates(latitude, longitude)) return res.status(400).json({ success: false, message: "Invalid location coordinates" });
+        }
 
         const existingUser =
             await User.findOne({
@@ -103,8 +114,8 @@ const registerCustomer = async (req, res) => {
                 email: normalizedEmail,
                 phone: normalizedPhone,
                 password: hashedPassword,
-                city: city.trim(),
-                area: area.trim(),
+                city: String(city || "").trim(),
+                area: String(area || "").trim(),
                 location: {
                     latitude:
                         latitude !== undefined &&
@@ -123,10 +134,7 @@ const registerCustomer = async (req, res) => {
             });
 
         const token =
-            generateToken(
-                user._id,
-                "customer"
-            );
+            generateToken(user._id, "customer", user.tokenVersion || 0);
 
         return res.status(201).json({
             success: true,
@@ -198,6 +206,14 @@ const registerWorker = async (req, res) => {
 
         const normalizedPhone =
             normalizePhone(phone);
+        if (!isEmail(normalizedEmail) || !isPhone(normalizedPhone)) {
+            return res.status(400).json({ success: false, message: "Valid email and phone number are required" });
+        }
+        const pwError = passwordError(password);
+        if (pwError) return res.status(400).json({ success: false, message: pwError });
+        if ((latitude !== undefined && latitude !== null && latitude !== "") || (longitude !== undefined && longitude !== null && longitude !== "")) {
+            if (!validCoordinates(latitude, longitude)) return res.status(400).json({ success: false, message: "Invalid location coordinates" });
+        }
 
         const existingWorker =
             await Worker.findOne({
@@ -286,10 +302,7 @@ const registerWorker = async (req, res) => {
             });
 
         const token =
-            generateToken(
-                worker._id,
-                "worker"
-            );
+            generateToken(worker._id, "worker", worker.tokenVersion || 0);
 
         return res.status(201).json({
             success: true,
@@ -308,6 +321,8 @@ const registerWorker = async (req, res) => {
                 location: worker.location,
                 isAvailable:
                     worker.isAvailable,
+                verificationStatus:
+                    worker.verificationStatus || "pending",
                 role: "worker",
             },
         });
@@ -386,10 +401,7 @@ const loginCustomer = async (req, res) => {
         }
 
         const token =
-            generateToken(
-                user._id,
-                "customer"
-            );
+            generateToken(user._id, "customer", user.tokenVersion || 0);
 
         return res.status(200).json({
             success: true,
@@ -481,10 +493,7 @@ const loginWorker = async (req, res) => {
         }
 
         const token =
-            generateToken(
-                worker._id,
-                "worker"
-            );
+            generateToken(worker._id, "worker", worker.tokenVersion || 0);
 
         return res.status(200).json({
             success: true,
@@ -504,6 +513,8 @@ const loginWorker = async (req, res) => {
                     worker.location,
                 isAvailable:
                     worker.isAvailable,
+                verificationStatus:
+                    worker.verificationStatus || "pending",
                 role: "worker",
             },
         });
@@ -586,10 +597,7 @@ const loginAdmin = async (req, res) => {
         }
 
         const token =
-            generateToken(
-                admin._id,
-                "admin"
-            );
+            generateToken(admin._id, "admin", admin.tokenVersion || 0);
 
         return res.status(200).json({
             success: true,
@@ -616,10 +624,69 @@ const loginAdmin = async (req, res) => {
     }
 };
 
+
+const accountModelForRole = (role) => role === "customer" ? User : role === "worker" ? Worker : role === "admin" ? Admin : null;
+
+const forgotPassword = async (req, res) => {
+    try {
+        const role = cleanString(req.body?.role, 20).toLowerCase();
+        const email = normalizeEmail(req.body?.email);
+        const Model = accountModelForRole(role);
+        if (!Model || !isEmail(email)) {
+            return res.status(400).json({ success: false, message: "Valid role and email are required" });
+        }
+        const account = await Model.findOne({ email }).select("+passwordResetTokenHash +passwordResetExpiresAt");
+        if (account && !account.isBlocked) {
+            const token = crypto.randomBytes(32).toString("hex");
+            account.passwordResetTokenHash = crypto.createHash("sha256").update(token).digest("hex");
+            account.passwordResetExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
+            await account.save();
+            const base = String(process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+            await sendPasswordResetEmail({ to: email, role, token, resetUrl: `${base}/reset-password?role=${role}&token=${token}` });
+        }
+        // Same response whether or not the account exists (no enumeration),
+        // and the token is never included in the HTTP response.
+        return res.status(200).json({ success: true, message: "If this email is registered, a password reset link has been sent" });
+    } catch (error) {
+        console.error("Forgot password error:", error);
+        return res.status(500).json({ success: false, message: "Unable to process password reset request" });
+    }
+};
+
+const resetPassword = async (req, res) => {
+    try {
+        const role = cleanString(req.body?.role, 20).toLowerCase();
+        const token = String(req.body?.token || "");
+        const password = req.body?.password;
+        const Model = accountModelForRole(role);
+        if (!Model || !token) return res.status(400).json({ success: false, message: "Reset role and token are required" });
+        const pwError = passwordError(password);
+        if (pwError) return res.status(400).json({ success: false, message: pwError });
+        const hash = crypto.createHash("sha256").update(token).digest("hex");
+        const account = await Model.findOne({
+            passwordResetTokenHash: hash,
+            passwordResetExpiresAt: { $gt: new Date() },
+        }).select("+passwordResetTokenHash +passwordResetExpiresAt");
+        if (!account) return res.status(400).json({ success: false, message: "Password reset link is invalid or expired" });
+        account.password = await bcrypt.hash(password, 10);
+        account.passwordResetTokenHash = null;
+        account.passwordResetExpiresAt = null;
+        account.passwordChangedAt = new Date();
+        account.tokenVersion = Number(account.tokenVersion || 0) + 1;
+        await account.save();
+        return res.status(200).json({ success: true, message: "Password reset successful. Please login again" });
+    } catch (error) {
+        console.error("Reset password error:", error);
+        return res.status(500).json({ success: false, message: "Unable to reset password" });
+    }
+};
+
 module.exports = {
     registerCustomer,
     registerWorker,
     loginCustomer,
     loginWorker,
     loginAdmin,
+    forgotPassword,
+    resetPassword,
 };

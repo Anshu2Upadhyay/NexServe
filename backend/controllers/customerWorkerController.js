@@ -1,4 +1,6 @@
 const Worker = require("../models/Worker");
+const { parsePagination, paginationMeta } = require("../utils/pagination");
+const { getServiceArea, distanceFromCenterKm } = require("../services/serviceAreaService");
 
 // ======================================================
 // GET AVAILABLE WORKERS FOR CUSTOMER
@@ -12,9 +14,7 @@ const getCustomerWorkers = async (req, res) => {
             skill
         } = req.query || {};
 
-        const query = {
-            isAvailable: true
-        };
+        const query = { isAvailable: true, verificationStatus: "approved", isBlocked: { $ne: true } };
 
         // --------------------------------------------------
         // CITY / DISTRICT FILTER
@@ -44,21 +44,17 @@ const getCustomerWorkers = async (req, res) => {
         // FETCH WORKERS
         // --------------------------------------------------
 
-        const workers = await Worker.find(query)
-            .select(
-                "name phone city area skills experience rating completedJobs isAvailable location"
-            )
-            .sort({
-                rating: -1,
-                completedJobs: -1
-            })
-            .limit(50);
-
-        return res.status(200).json({
-            success: true,
-            count: workers.length,
-            workers
+        const pagination = parsePagination(req);
+        const area = await getServiceArea();
+        const all = await Worker.find(query)
+            .select("name phone city area skills experience rating completedJobs isAvailable location")
+            .sort({ rating: -1, completedJobs: -1 }).limit(500);
+        const inside = all.filter((w) => {
+            const d = distanceFromCenterKm(area, w.location?.latitude, w.location?.longitude);
+            return d !== null && d <= area.radiusKm;
         });
+        const workers = inside.slice(pagination.skip, pagination.skip + pagination.limit);
+        return res.status(200).json({ success: true, count: workers.length, pagination: paginationMeta(pagination, inside.length), workers });
 
     } catch (error) {
         console.error(

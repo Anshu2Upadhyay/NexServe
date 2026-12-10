@@ -4,14 +4,17 @@ const Job = require("../models/Job");
 const Category = require("../models/Category");
 const { DEFAULT_CATEGORIES } = require("../utils/skillMap");
 const debugLog = require("../utils/debugLog");
+const { parsePagination, paginationMeta } = require("../utils/pagination");
+const { safeMeta } = require("./workerDocumentController");
 
 const getDashboard = async (req, res) => {
     try {
-        const [customers, workers, jobs, completed] = await Promise.all([
+        const [customers, workers, jobs, completed, pendingWorkers] = await Promise.all([
             User.countDocuments(),
             Worker.countDocuments(),
             Job.countDocuments(),
             Job.countDocuments({ status: "completed" }),
+            Worker.countDocuments({ verificationStatus: { $ne: "approved" } }),
         ]);
 
         const recentJobs = await Job.find()
@@ -27,6 +30,7 @@ const getDashboard = async (req, res) => {
                 workers,
                 jobs,
                 completed,
+                pendingWorkers,
             },
             recentJobs,
         });
@@ -41,13 +45,14 @@ const getDashboard = async (req, res) => {
 
 const getUsers = async (req, res) => {
     try {
-        const customers = await User.find()
-            .select("-password")
-            .sort({ createdAt: -1 });
-
-        const workers = await Worker.find()
-            .select("-password")
-            .sort({ createdAt: -1 });
+        const pagination = parsePagination(req, 20, 100);
+        const roleFilter = String(req.query.role || "").toLowerCase();
+        const [customers, workers, customerTotal, workerTotal] = await Promise.all([
+            roleFilter === "worker" ? [] : User.find().select("-password").sort({ createdAt: -1 }).limit(500),
+            roleFilter === "customer" ? [] : Worker.find().select("-password").sort({ createdAt: -1 }).limit(500),
+            roleFilter === "worker" ? 0 : User.countDocuments(),
+            roleFilter === "customer" ? 0 : Worker.countDocuments(),
+        ]);
 
         const people = [
             ...customers.map((user) => ({
@@ -69,12 +74,16 @@ const getUsers = async (req, res) => {
                 status: worker.isBlocked ? "Blocked" : "Active",
                 joined: worker.createdAt,
                 city: worker.city,
+                verificationStatus: worker.verificationStatus || "pending",
             })),
         ];
 
+        people.sort((a, b) => new Date(b.joined) - new Date(a.joined));
+        const total = customerTotal + workerTotal;
         return res.status(200).json({
             success: true,
-            users: people,
+            users: people.slice(pagination.skip, pagination.skip + pagination.limit),
+            pagination: paginationMeta(pagination, total),
         });
     } catch (error) {
         console.error("Admin users error:", error);
@@ -152,11 +161,12 @@ const toggleUserBlock = async (req, res) => {
 
 const getJobs = async (req, res) => {
     try {
-        const jobs = await Job.find()
-            .populate("customer", "name")
-            .populate("assignedWorker", "name")
-            .sort({ createdAt: -1 })
-            .limit(200);
+        const pagination = parsePagination(req);
+        const [jobs, total] = await Promise.all([
+            Job.find().populate("customer", "name").populate("assignedWorker", "name")
+                .sort({ createdAt: -1 }).skip(pagination.skip).limit(pagination.limit),
+            Job.countDocuments(),
+        ]);
 
         return res.status(200).json({
             success: true,
@@ -173,6 +183,7 @@ const getJobs = async (req, res) => {
                 latitude: job.location?.latitude,
                 longitude: job.location?.longitude,
             })),
+            pagination: paginationMeta(pagination, total),
         });
     } catch (error) {
         console.error("Admin jobs error:", error);
@@ -312,6 +323,118 @@ const updateCategory = async (req, res) => {
     }
 };
 
+const getWorkerVerifications = async (req, res) => {
+    try {
+        const status = String(req.query.status || "").trim();
+        // Legacy workers have no verificationStatus field; treat as pending.
+        const filter =
+            status === "pending"
+                ? { verificationStatus: { $nin: ["approved", "rejected"] } }
+                : ["approved", "rejected"].includes(status)
+                  ? { verificationStatus: status }
+                  : {};
+        const pagination = parsePagination(req);
+        const [workers, total] = await Promise.all([
+            Worker.find(filter).select("-password").sort({ createdAt: -1 }).skip(pagination.skip).limit(pagination.limit),
+            Worker.countDocuments(filter),
+        ]);
+        return res.status(200).json({
+            success: true,
+            workers: workers.map((w) => ({
+                id: w._id,
+                name: w.name,
+                email: w.email,
+                phone: w.phone,
+                city: w.city,
+                area: w.area,
+                skills: w.skills,
+                experience: w.experience,
+                rating: w.rating,
+                completedJobs: w.completedJobs,
+                isBlocked: w.isBlocked,
+                verificationStatus: w.verificationStatus || "pending",
+                verificationReviewedAt: w.verificationReviewedAt,
+                joined: w.createdAt,
+                documents: {
+                    profilePhoto: safeMeta(w.profilePhoto),
+                    identityDocument: safeMeta(w.identityDocument),
+                },
+            })),
+            pagination: paginationMeta(pagination, total),
+        });
+    } catch (error) {
+        console.error("Admin worker verifications error:", error);
+        return res.status(500).json({ success: false, message: "Unable to load worker verifications" });
+    }
+};
+
+const updateWorkerVerification = async (req, res) => {
+    try {
+        const { status } = req.body || {};
+        if (!["approved", "rejected", "pending"].includes(status)) {
+            return res.status(400).json({
+                success: false,
+                message: "status must be approved, rejected or pending",
+            });
+        }
+        const worker = await Worker.findByIdAndUpdate(
+            req.params.id,
+            {
+                $set: {
+                    verificationStatus: status,
+                    verificationReviewedAt: new Date(),
+                    ...(status !== "approved" ? { isAvailable: false } : {}),
+                },
+            },
+            { new: true }
+        ).select("-password");
+        if (!worker) {
+            return res.status(404).json({ success: false, message: "Worker not found" });
+        }
+        return res.status(200).json({
+            success: true,
+            worker: {
+                id: worker._id,
+                name: worker.name,
+                verificationStatus: worker.verificationStatus,
+                verificationReviewedAt: worker.verificationReviewedAt,
+            },
+        });
+    } catch (error) {
+        console.error("Admin worker verification update error:", error);
+        return res.status(500).json({ success: false, message: "Unable to update worker verification" });
+    }
+};
+
+const getReports = async (req, res) => {
+    try {
+        const [byStatus, revenueAgg, totalCustomers, totalWorkers, approvedWorkers] = await Promise.all([
+            Job.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]),
+            Job.aggregate([
+                { $match: { paymentStatus: "paid" } },
+                { $group: { _id: null, total: { $sum: "$finalPrice" }, count: { $sum: 1 } } },
+            ]),
+            User.countDocuments(),
+            Worker.countDocuments(),
+            Worker.countDocuments({ verificationStatus: "approved" }),
+        ]);
+        return res.status(200).json({
+            success: true,
+            report: {
+                jobsByStatus: Object.fromEntries(byStatus.map((r) => [r._id, r.count])),
+                paidJobs: revenueAgg[0]?.count || 0,
+                paidAmount: revenueAgg[0]?.total || 0,
+                totalCustomers,
+                totalWorkers,
+                approvedWorkers,
+            },
+        });
+    } catch (error) {
+        console.error("Admin reports error:", error);
+        return res.status(500).json({ success: false, message: "Unable to load reports" });
+    }
+};
+
 module.exports = {
     getDashboard,
     getUsers,
@@ -321,4 +444,7 @@ module.exports = {
     getCategories,
     createCategory,
     updateCategory,
+    getWorkerVerifications,
+    updateWorkerVerification,
+    getReports,
 };
