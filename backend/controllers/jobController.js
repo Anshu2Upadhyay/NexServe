@@ -8,7 +8,8 @@ const {
 } = require("../services/locationService");
 
 const {
-    predictJobDetails
+    predictWithFallback,
+    CONFIDENCE_THRESHOLD
 } = require("../services/aiService");
 
 const {
@@ -18,6 +19,11 @@ const {
 const generateOTP = require("../utils/generateOTP");
 const { getRequiredSkill } = require("../utils/skillMap");
 const debugLog = require("../utils/debugLog");
+const { isInsideServiceArea } = require("../services/serviceAreaService");
+const { reverseGeocode } = require("../services/geocodeService");
+const { parsePagination, paginationMeta } = require("../utils/pagination");
+const { applyBillSnapshot, billForJob, createPaymentEntry } = require("../services/ledgerService");
+const { paymentConfig } = require("../config/payment");
 
 const {
     createNotification
@@ -30,6 +36,13 @@ const {
     rejectDispatch,
     acceptDispatch
 } = require("../services/dispatchService");
+
+const {
+    emitJobEvent,
+    emitJobStatus,
+    emitToUser,
+    serializeJob
+} = require("../realtime/socket");
 
 // ======================================================
 // CONSTANTS
@@ -124,23 +137,23 @@ const createJob = async (req, res) => {
             category,
             requiredSkill,
             image,
-            city,
-            area,
             location,
+            landmark,
             latitude,
             longitude,
             urgency,
             bookingType,
             minBudget,
-            maxBudget
+            maxBudget,
+            categoryConfirmed
         } = req.body || {};
 
+        // City/area are never asked from the customer. They are
+        // derived on the server from the detected coordinates.
+        // `landmark` (house/flat/landmark) is the only optional text.
         if (
             !title ||
             !description ||
-            !city ||
-            !area ||
-            !location ||
             latitude === undefined ||
             longitude === undefined ||
             !bookingType
@@ -158,14 +171,8 @@ const createJob = async (req, res) => {
         const cleanDescription =
             String(description).trim();
 
-        const cleanCity =
-            String(city).trim();
-
-        const cleanArea =
-            String(area).trim();
-
-        const cleanAddress =
-            String(location).trim();
+        const cleanLandmark =
+            String(landmark || location || "").trim().slice(0, 200);
 
         if (
             cleanTitle.length < 3 ||
@@ -221,22 +228,49 @@ const createJob = async (req, res) => {
             });
         }
 
+        const geofence = await isInsideServiceArea(lat, lng);
+        if (!geofence.inside) {
+            return res.status(400).json({
+                success: false,
+                code: "OUTSIDE_SERVICE_AREA",
+                message: "NexServe is not available in your area yet.", 
+                serviceArea: { city: geofence.area.city, center: geofence.area.center, radiusKm: geofence.area.radiusKm },
+            });
+        }
+
+        // Derive city/area from coordinates on the server; any
+        // client-sent city/area text is ignored.
+        const detectedPlace = await reverseGeocode(lat, lng);
+        const cleanCity = detectedPlace?.city || geofence.area.city;
+        const cleanArea = detectedPlace?.area || cleanCity;
+        const cleanAddress = [cleanLandmark, cleanArea, cleanCity]
+            .filter(Boolean)
+            .filter((part, index, parts) => parts.indexOf(part) === index)
+            .join(", ");
+
         // ==================================================
         // AI CLASSIFICATION
         // ==================================================
 
-        let aiPrediction = null;
+        const aiPrediction = await predictWithFallback(cleanDescription);
 
-        try {
-            aiPrediction =
-                await predictJobDetails(
-                    cleanDescription
-                );
-        } catch (error) {
-            console.error(
-                "AI prediction error:",
-                error.message
-            );
+        // Never silently guess: when the customer did not pick a
+        // category and prediction confidence is low, ask them to
+        // confirm the suggested category first.
+        if (!category && !categoryConfirmed && aiPrediction.confidence < CONFIDENCE_THRESHOLD) {
+            return res.status(422).json({
+                success: false,
+                code: "CATEGORY_CONFIRMATION_REQUIRED",
+                message: "Please confirm the service category for this job.",
+                aiPrediction: {
+                    category: aiPrediction.category,
+                    requiredSkill: aiPrediction.requiredSkill,
+                    difficulty: aiPrediction.difficulty,
+                    confidence: aiPrediction.confidence,
+                    source: aiPrediction.source,
+                    needsConfirmation: true,
+                },
+            });
         }
 
         const finalCategory =
@@ -323,6 +357,12 @@ const createJob = async (req, res) => {
             difficulty:
                 finalDifficulty,
 
+            aiConfidence:
+                aiPrediction?.confidence ?? null,
+
+            aiSource:
+                aiPrediction?.source || "",
+
             image:
                 image
                     ? String(image).trim()
@@ -364,7 +404,7 @@ const createJob = async (req, res) => {
                 "pending",
 
             paymentMethod:
-                "mock",
+                null,
 
             transactionId:
                 null,
@@ -415,6 +455,11 @@ const createJob = async (req, res) => {
             await job.save();
         }
 
+        emitJobStatus(job, {
+            radiusRound: dispatchResult.radiusRound,
+            dispatchCount: dispatchResult.dispatches.length,
+        });
+
         // #region agent log
         debugLog(
             "jobController.js:createJob",
@@ -443,7 +488,15 @@ const createJob = async (req, res) => {
                     finalRequiredSkill,
 
                 difficulty:
-                    finalDifficulty
+                    finalDifficulty,
+
+                confidence:
+                    aiPrediction?.confidence ?? null,
+
+                source:
+                    aiPrediction?.source || "",
+
+                needsConfirmation: false
             },
 
             estimatedPrice: {
@@ -477,25 +530,14 @@ const createJob = async (req, res) => {
 
 const getMyJobs = async (req, res) => {
     try {
-        const jobs =
-            await Job.find({
-                customer:
-                    req.user.id
-            })
-                .populate(
-                    "assignedWorker",
-                    "name phone skills rating completedJobs isAvailable"
-                )
-                .sort({
-                    createdAt: -1
-                });
-
-        return res.status(200).json({
-            success: true,
-            count:
-                jobs.length,
-            jobs
-        });
+        const pagination = parsePagination(req);
+        const filter = { customer: req.user.id };
+        const [jobs, total] = await Promise.all([
+            Job.find(filter).populate("assignedWorker", "name phone skills rating completedJobs isAvailable")
+                .sort({ createdAt: -1 }).skip(pagination.skip).limit(pagination.limit),
+            Job.countDocuments(filter),
+        ]);
+        return res.status(200).json({ success: true, count: jobs.length, pagination: paginationMeta(pagination, total), jobs });
 
     } catch (error) {
         console.error(
@@ -517,29 +559,15 @@ const getMyJobs = async (req, res) => {
 
 const getMyWorkerJobs = async (req, res) => {
     try {
-        const jobs =
-            await Job.find({
-                assignedWorker:
-                    req.user.id
-            })
-                .populate(
-                    "customer",
-                    "name phone city area"
-                )
-                .populate(
-                    "assignedWorker",
-                    "name phone skills rating completedJobs isAvailable"
-                )
-                .sort({
-                    updatedAt: -1
-                });
-
-        return res.status(200).json({
-            success: true,
-            count:
-                jobs.length,
-            jobs
-        });
+        const pagination = parsePagination(req);
+        const filter = { assignedWorker: req.user.id };
+        const [jobs, total] = await Promise.all([
+            Job.find(filter).populate("customer", "name phone city area")
+                .populate("assignedWorker", "name phone skills rating completedJobs isAvailable")
+                .sort({ updatedAt: -1 }).skip(pagination.skip).limit(pagination.limit),
+            Job.countDocuments(filter),
+        ]);
+        return res.status(200).json({ success: true, count: jobs.length, pagination: paginationMeta(pagination, total), jobs });
 
     } catch (error) {
         console.error(
@@ -586,7 +614,7 @@ const getJobDetails = async (
             })
                 .populate(
                     "assignedWorker",
-                    "name phone skills rating completedJobs isAvailable"
+                    "name phone skills rating completedJobs isAvailable upiId"
                 )
                 .populate(
                     "customer",
@@ -616,7 +644,8 @@ const getJobDetails = async (
 
         return res.status(200).json({
             success: true,
-            job
+            job,
+            bill: Number(job.finalPrice) > 0 ? billForJob(job) : null,
         });
 
     } catch (error) {
@@ -667,6 +696,17 @@ const getAvailableJobs = async (
             });
         }
 
+        if (worker.verificationStatus !== "approved") {
+            return res.status(200).json({
+                success: true,
+                count: 0,
+                radius: SERVICE_RADIUS_KM,
+                message: "Your profile is pending admin verification. Jobs unlock after approval.",
+                verificationStatus: worker.verificationStatus || "pending",
+                jobs: []
+            });
+        }
+
         if (
             !isValidCoordinates(
                 worker.location?.latitude,
@@ -677,6 +717,16 @@ const getAvailableJobs = async (
                 success: false,
                 message:
                     "Please update your location first"
+            });
+        }
+
+        const workerGeofence = await isInsideServiceArea(worker.location.latitude, worker.location.longitude);
+        if (!workerGeofence.inside) {
+            return res.status(200).json({
+                success: true, count: 0, radius: SERVICE_RADIUS_KM, jobs: [],
+                code: "OUTSIDE_SERVICE_AREA",
+                message: `You are outside the service area. Move within ${workerGeofence.area.radiusKm} km of ${workerGeofence.area.city} to receive orders.`,
+                serviceArea: { city: workerGeofence.area.city, center: workerGeofence.area.center, radiusKm: workerGeofence.area.radiusKm },
             });
         }
 
@@ -746,7 +796,8 @@ const getAvailableJobs = async (
                 )
                 .sort({
                     createdAt: -1
-                });
+                })
+                .limit(200);
 
         const nearbyJobs =
             jobs
@@ -795,14 +846,11 @@ const getAvailableJobs = async (
                         b.distance
                 );
 
+        const pagination = parsePagination(req);
+        const pageJobs = nearbyJobs.slice(pagination.skip, pagination.skip + pagination.limit);
         return res.status(200).json({
-            success: true,
-            count:
-                nearbyJobs.length,
-            radius:
-                SERVICE_RADIUS_KM,
-            jobs:
-                nearbyJobs
+            success: true, count: pageJobs.length, radius: SERVICE_RADIUS_KM,
+            pagination: paginationMeta(pagination, nearbyJobs.length), jobs: pageJobs
         });
 
     } catch (error) {
@@ -859,6 +907,14 @@ const acceptJob = async (
                 success: false,
                 message:
                     "You are currently offline"
+            });
+        }
+
+        if (worker.verificationStatus !== "approved") {
+            return res.status(403).json({
+                success: false,
+                message: "Your profile is pending admin verification. You cannot accept jobs yet.",
+                verificationStatus: worker.verificationStatus || "pending"
             });
         }
 
@@ -968,6 +1024,18 @@ const acceptJob = async (
                 success: false,
                 message:
                     "Job location is invalid"
+            });
+        }
+
+        const [workerArea, jobArea] = await Promise.all([
+            isInsideServiceArea(worker.location.latitude, worker.location.longitude),
+            isInsideServiceArea(job.location.latitude, job.location.longitude),
+        ]);
+        if (!workerArea.inside || !jobArea.inside) {
+            return res.status(403).json({
+                success: false,
+                code: "OUTSIDE_SERVICE_AREA",
+                message: `You are outside the service area. Move within ${workerArea.area.radiusKm} km of ${workerArea.area.city} to receive orders.`,
             });
         }
 
@@ -1155,6 +1223,12 @@ const acceptJob = async (
                 updatedJob._id
         });
 
+        emitJobEvent(updatedJob, "job:assigned", {
+            job: serializeJob(updatedJob),
+            distance: Number(distance.toFixed(2)),
+        });
+        emitJobStatus(updatedJob);
+
         return res.status(200).json({
             success: true,
 
@@ -1214,7 +1288,16 @@ const rejectJob = async (req, res) => {
                 ? "searching"
                 : "no_worker_found";
             await job.save();
+            emitJobStatus(job, {
+                radiusRound: nextDispatch.radiusRound,
+                dispatchCount: nextDispatch.dispatches.length,
+            });
         }
+
+        emitToUser("worker", req.user.id, "dispatch:cancelled", {
+            jobId: String(jobId),
+            reason: "rejected",
+        });
 
         return res.status(200).json({
             success: true,
@@ -1331,6 +1414,8 @@ const startTravel = async (
                 job._id
         });
 
+        emitJobStatus(job);
+
         return res.status(200).json({
             success: true,
 
@@ -1397,6 +1482,8 @@ const arriveJob = async (req, res) => {
             message: `The worker has arrived for "${job.title}". Please share the start OTP.`,
             job: job._id
         });
+
+        emitJobStatus(job);
 
         return res.status(200).json({
             success: true,
@@ -1550,6 +1637,8 @@ const verifyJobOTP = async (
                 job._id
         });
 
+        emitJobStatus(job);
+
         return res.status(200).json({
             success: true,
 
@@ -1674,6 +1763,7 @@ const setFinalPrice = async (
 
         job.paymentStatus =
             "pending";
+        const bill = applyBillSnapshot(job);
 
         await job.save();
 
@@ -1697,6 +1787,8 @@ const setFinalPrice = async (
                 job._id
         });
 
+        emitJobStatus(job, { finalPrice: job.finalPrice });
+
         return res.status(200).json({
             success: true,
 
@@ -1708,6 +1800,8 @@ const setFinalPrice = async (
 
             paymentStatus:
                 job.paymentStatus,
+
+            bill,
 
             jobId:
                 job._id
@@ -1723,175 +1817,6 @@ const setFinalPrice = async (
             success: false,
             message:
                 "Server error while setting final price"
-        });
-    }
-};
-
-// ======================================================
-// MOCK PAYMENT
-// ======================================================
-
-const makePayment = async (
-    req,
-    res
-) => {
-    try {
-        const {
-            jobId
-        } = req.params;
-
-        if (
-            !isValidObjectId(jobId)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message:
-                    "Invalid job ID"
-            });
-        }
-
-        const job =
-            await Job.findOne({
-                _id:
-                    jobId,
-
-                customer:
-                    req.user.id
-            });
-
-        if (!job) {
-            return res.status(404).json({
-                success: false,
-                message:
-                    "Job not found"
-            });
-        }
-
-        if (
-            job.status !==
-            "in_progress"
-        ) {
-            return res.status(400).json({
-                success: false,
-                message:
-                    "Payment can only be made while the job is in progress"
-            });
-        }
-
-        if (
-            !job.finalPrice ||
-            Number(job.finalPrice) <= 0
-        ) {
-            return res.status(400).json({
-                success: false,
-                message:
-                    "Final price has not been set yet"
-            });
-        }
-
-        if (
-            job.paymentStatus ===
-            "paid"
-        ) {
-            return res.status(400).json({
-                success: false,
-                message:
-                    "Payment has already been completed",
-
-                transactionId:
-                    job.transactionId
-            });
-        }
-
-        const transactionId =
-            `MOCK_${Date.now()}_${Math.floor(
-                Math.random() * 100000
-            )}`;
-
-        job.paymentStatus =
-            "paid";
-
-        job.paymentMethod =
-            "mock";
-
-        job.transactionId =
-            transactionId;
-
-        job.platformFee = 0;
-        job.discount = 0;
-        job.invoiceNumber = `INV_${Date.now()}`;
-
-        job.paidAt =
-            new Date();
-
-        await job.save();
-
-        await notify({
-            recipient:
-                job.assignedWorker,
-
-            recipientRole:
-                "worker",
-
-            type:
-                "payment",
-
-            title:
-                "Payment Received",
-
-            message:
-                `Customer completed the mock payment of ₹${job.finalPrice}.`,
-
-            job:
-                job._id
-        });
-
-        return res.status(200).json({
-            success: true,
-
-            message:
-                "Mock payment successful",
-
-            payment: {
-                amount:
-                    job.finalPrice,
-
-                paymentMethod:
-                    job.paymentMethod,
-
-                paymentStatus:
-                    job.paymentStatus,
-
-                transactionId:
-                    job.transactionId,
-
-                paidAt:
-                    job.paidAt,
-
-                invoiceNumber:
-                    job.invoiceNumber,
-
-                platformFee:
-                    job.platformFee,
-
-                discount:
-                    job.discount
-            },
-
-            jobId:
-                job._id
-        });
-
-    } catch (error) {
-        console.error(
-            "Fake payment error:",
-            error
-        );
-
-        return res.status(500).json({
-            success: false,
-            message:
-                "Server error while processing payment"
         });
     }
 };
@@ -1968,17 +1893,8 @@ const completeJob = async (
             });
         }
 
-        if (
-            job.paymentStatus !==
-            "paid"
-        ) {
-            return res.status(400).json({
-                success: false,
-                message:
-                    "Customer payment is pending"
-            });
-        }
-
+        // Work completes first; the final bill is then paid directly
+        // to the worker (cash/UPI) and confirmed by the worker.
         job.status =
             "completed";
 
@@ -2023,6 +1939,14 @@ const completeJob = async (
                 job._id
         });
 
+        job.liveTrackingActive = false;
+        job.workerLiveLocation = {
+            latitude: null,
+            longitude: null,
+            updatedAt: new Date()
+        };
+        await job.save();
+
         const completedJob =
             await Job.findById(
                 job._id
@@ -2035,6 +1959,11 @@ const completeJob = async (
                     "assignedWorker",
                     "name phone skills rating completedJobs isAvailable"
                 );
+
+        emitJobEvent(completedJob, "job:completed", {
+            job: serializeJob(completedJob),
+        });
+        emitJobStatus(completedJob);
 
         return res.status(200).json({
             success: true,
@@ -2140,6 +2069,13 @@ const rateWorker = async (
                 success: false,
                 message:
                     "No worker was assigned to this job"
+            });
+        }
+
+        if (job.paymentStatus !== "paid") {
+            return res.status(400).json({
+                success: false,
+                message: "Please complete the payment before rating the worker"
             });
         }
 
@@ -2372,9 +2308,17 @@ const cancelJob = async (
             return res.status(400).json({
                 success: false,
                 message:
-                    "Paid job cannot be cancelled in the mini project"
+                    "A paid job cannot be cancelled. Contact support for a refund."
             });
         }
+
+        // Cancellation after the worker has arrived may carry a visiting
+        // charge (owner-configured, default ₹0). It is recorded in the
+        // ledger; before arrival cancellation is always free.
+        const visitingCharge = (cancelledBy === "customer" && job.assignedWorker &&
+            ["arrived", "otp_verified", "in_progress"].includes(job.status))
+            ? paymentConfig().visitingCharge : 0;
+        job.visitingCharge = visitingCharge;
 
         job.status =
             "cancelled";
@@ -2398,7 +2342,20 @@ const cancelJob = async (
         job.otpVerified =
             false;
 
+        job.liveTrackingActive = false;
+        job.workerLiveLocation = {
+            latitude: null,
+            longitude: null,
+            updatedAt: new Date()
+        };
+
         await job.save();
+
+        if (visitingCharge > 0) {
+            await createPaymentEntry({ job, paymentMethod: "cash", type: "visiting_charge", amount: visitingCharge });
+            job.paymentStatus = "pending";
+            await job.save();
+        }
 
         // ==================================================
         // RELEASE WORKER
@@ -2490,6 +2447,12 @@ const cancelJob = async (
                     "name phone skills rating completedJobs isAvailable"
                 );
 
+        emitJobEvent(cancelledJob, "job:cancelled", {
+            job: serializeJob(cancelledJob),
+            cancelledBy,
+        });
+        emitJobStatus(cancelledJob, { cancelledBy });
+
         return res.status(200).json({
             success: true,
 
@@ -2557,6 +2520,16 @@ const deleteJob = async (req, res) => {
             });
         }
 
+        const pendingDispatches = await require("../models/JobDispatch")
+            .find({ job: job._id, status: "pending" })
+            .select("worker");
+        for (const dispatch of pendingDispatches) {
+            emitToUser("worker", dispatch.worker, "dispatch:cancelled", {
+                jobId: String(job._id),
+                reason: "job_deleted",
+            });
+        }
+
         await Job.deleteOne({ _id: job._id });
 
         return res.status(200).json({
@@ -2577,8 +2550,24 @@ const deleteJob = async (req, res) => {
 // EXPORTS
 // ======================================================
 
+const predictCategory = async (req, res) => {
+    const description = String(req.body?.description || "").trim();
+    if (description.length < 5) {
+        return res.status(400).json({ success: false, message: "Please describe the problem in at least 5 characters." });
+    }
+    const prediction = await predictWithFallback(description);
+    return res.status(200).json({
+        success: true,
+        aiPrediction: {
+            ...prediction,
+            needsConfirmation: prediction.confidence < CONFIDENCE_THRESHOLD,
+        },
+    });
+};
+
 module.exports = {
     createJob,
+    predictCategory,
     getMyJobs,
     getMyWorkerJobs,
     getJobDetails,
@@ -2589,7 +2578,6 @@ module.exports = {
     arriveJob,
     verifyJobOTP,
     setFinalPrice,
-    makePayment,
     completeJob,
     rateWorker,
     cancelJob,
