@@ -11,7 +11,8 @@ const notificationSchema = new mongoose.Schema(
             type: String,
             enum: [
                 "customer",
-                "worker"
+                "worker",
+                "admin"
             ],
             required: true
         },
@@ -28,6 +29,8 @@ const notificationSchema = new mongoose.Schema(
                 "payment",
                 "job_completed",
                 "job_cancelled",
+                "chat_message",
+                "support",
                 "general"
             ],
             default: "general"
@@ -51,6 +54,11 @@ const notificationSchema = new mongoose.Schema(
             default: null
         },
 
+        url: {
+            type: String,
+            default: ""
+        },
+
         isRead: {
             type: Boolean,
             default: false
@@ -60,6 +68,9 @@ const notificationSchema = new mongoose.Schema(
         timestamps: true
     }
 );
+
+notificationSchema.index({ recipient: 1, recipientRole: 1, createdAt: -1 });
+notificationSchema.index({ recipient: 1, isRead: 1, createdAt: -1 });
 
 module.exports = mongoose.model(
     "Notification",

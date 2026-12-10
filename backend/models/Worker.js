@@ -123,6 +123,24 @@ const workerSchema = new mongoose.Schema(
             default: false
         },
 
+        // Admin verification gate. New workers start "pending" and only
+        // "approved" workers receive dispatch / can accept jobs.
+        // NOTE (migration): workers created before this field existed have
+        // no value in MongoDB; Mongoose applies the default on read, so they
+        // become "pending" and stop receiving jobs until an admin approves
+        // them. See docs/WORKER-VERIFICATION-MIGRATION.md.
+        verificationStatus: {
+            type: String,
+            enum: ["pending", "approved", "rejected"],
+            default: "pending",
+            index: true
+        },
+
+        verificationReviewedAt: {
+            type: Date,
+            default: null
+        },
+
         rating: {
             type: Number,
             default: 0,
@@ -140,12 +158,35 @@ const workerSchema = new mongoose.Schema(
             type: Number,
             default: 0,
             min: 0
-        }
+        },
+        profilePhoto: {
+            storageKey: { type: String, default: null, select: false },
+            mimeType: { type: String, default: null },
+            size: { type: Number, default: null },
+            uploadedAt: { type: Date, default: null }
+        },
+        identityDocument: {
+            storageKey: { type: String, default: null, select: false },
+            mimeType: { type: String, default: null },
+            size: { type: Number, default: null },
+            uploadedAt: { type: Date, default: null }
+        },
+        // Optional: shown to the assigned customer only at payment time
+        // so they can pay the worker directly by UPI. No card data is stored.
+        upiId: { type: String, default: "", trim: true, lowercase: true },
+        tokenVersion: { type: Number, default: 0 },
+        passwordChangedAt: { type: Date, default: null },
+        passwordResetTokenHash: { type: String, default: null, select: false },
+        passwordResetExpiresAt: { type: Date, default: null, select: false },
     },
     {
         timestamps: true
     }
 );
+
+workerSchema.index({ isAvailable: 1, verificationStatus: 1, skills: 1, city: 1 });
+workerSchema.index({ verificationStatus: 1, createdAt: -1 });
+workerSchema.index({ city: 1, skills: 1 });
 
 module.exports =
     mongoose.model("Worker", workerSchema);

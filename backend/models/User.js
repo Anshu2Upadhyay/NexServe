@@ -29,15 +29,16 @@ const userSchema = new mongoose.Schema(
             minlength: 6
         },
 
+        // Auto-detected from GPS when available; never typed by the customer.
         city: {
             type: String,
-            required: true,
+            default: "",
             trim: true
         },
 
         area: {
             type: String,
-            required: true,
+            default: "",
             trim: true
         },
 
@@ -74,11 +75,17 @@ const userSchema = new mongoose.Schema(
             default: 0,
             min: 0,
             max: 5
-        }
+        },
+        tokenVersion: { type: Number, default: 0 },
+        passwordChangedAt: { type: Date, default: null },
+        passwordResetTokenHash: { type: String, default: null, select: false },
+        passwordResetExpiresAt: { type: Date, default: null, select: false },
     },
     {
         timestamps: true
     }
 );
+
+userSchema.index({ city: 1, createdAt: -1 });
 
 module.exports = mongoose.model("User", userSchema);

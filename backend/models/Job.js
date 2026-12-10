@@ -51,6 +51,18 @@ const jobSchema = new mongoose.Schema(
             default: "Medium"
         },
 
+        aiConfidence: {
+            type: Number,
+            default: null,
+            min: 0,
+            max: 1
+        },
+
+        aiSource: {
+            type: String,
+            default: ""
+        },
+
         image: {
             type: String,
             default: ""
@@ -220,15 +232,19 @@ const jobSchema = new mongoose.Schema(
 
 
         // ==================================================
-        // PAYMENT
-        // MINI PROJECT = FAKE / MOCK PAYMENT
+        // PAYMENT (Phase 2: cash / UPI-direct, no gateway)
+        // Customer pays the worker directly; NexServe records
+        // the movement in the immutable ledger.
         // ==================================================
 
         paymentStatus: {
             type: String,
             enum: [
                 "pending",
+                "awaiting_worker_confirmation",
                 "paid",
+                "disputed",
+                "refunded",
                 "failed"
             ],
             default: "pending"
@@ -236,12 +252,18 @@ const jobSchema = new mongoose.Schema(
 
         paymentMethod: {
             type: String,
-            enum: [
-                "mock",
-                "cash"
-            ],
-            default: "mock"
+            enum: ["cash", "upi", null],
+            default: null
         },
+
+        commissionPercent: { type: Number, default: null, min: 0, max: 100 },
+        commissionAmount: { type: Number, default: 0, min: 0 },
+        workerEarningAmount: { type: Number, default: 0, min: 0 },
+        visitingCharge: { type: Number, default: 0, min: 0 },
+        customerPaymentConfirmedAt: { type: Date, default: null },
+        workerPaymentConfirmedAt: { type: Date, default: null },
+        paymentDisputedAt: { type: Date, default: null },
+        paymentDisputeReason: { type: String, default: null, trim: true },
 
         transactionId: {
             type: String,
@@ -359,6 +381,11 @@ const jobSchema = new mongoose.Schema(
     }
 );
 
+
+jobSchema.index({ customer: 1, createdAt: -1 });
+jobSchema.index({ assignedWorker: 1, status: 1, updatedAt: -1 });
+jobSchema.index({ status: 1, createdAt: -1 });
+jobSchema.index({ city: 1, requiredSkill: 1, status: 1, createdAt: -1 });
 
 // ======================================================
 // MODEL
