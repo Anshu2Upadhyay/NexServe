@@ -2,8 +2,12 @@ require("dotenv").config();
 
 const bcrypt = require("bcryptjs");
 
+const http = require("http");
+
 const app = require("./app");
+const { initSocket } = require("./realtime/socket");
 const connectDB = require("./config/db");
+const { validateEnv } = require("./config/env");
 const Admin = require("./models/Admin");
 const Category = require("./models/Category");
 const { DEFAULT_CATEGORIES } = require("./utils/skillMap");
@@ -17,11 +21,18 @@ const seedV1Defaults = async () => {
         .trim()
         .toLowerCase();
 
-    const adminPassword = process.env.ADMIN_PASSWORD || "admin123";
+    const adminPassword = process.env.ADMIN_PASSWORD;
 
     const existingAdmin = await Admin.findOne({ email: adminEmail });
 
-    if (!existingAdmin) {
+    if (!existingAdmin && !adminPassword) {
+        console.warn(
+            "ADMIN_PASSWORD not set: skipping admin seed. " +
+                "Set ADMIN_EMAIL and ADMIN_PASSWORD to create the first admin."
+        );
+    }
+
+    if (!existingAdmin && adminPassword) {
         const hashedPassword = await bcrypt.hash(adminPassword, 10);
 
         await Admin.create({
@@ -44,12 +55,16 @@ const seedV1Defaults = async () => {
 
 const startServer = async () => {
     try {
+        validateEnv();
         await connectDB();
         await seedV1Defaults();
 
-        app.listen(PORT, () => {
+        const httpServer = http.createServer(app);
+        initSocket(httpServer);
+
+        httpServer.listen(PORT, () => {
             console.log(
-                `NexServe server is running on port ${PORT}`
+                `NexServe server is running on port ${PORT} (API + realtime)`
             );
         });
     } catch (error) {

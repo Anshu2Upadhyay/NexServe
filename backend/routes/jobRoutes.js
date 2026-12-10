@@ -2,6 +2,7 @@ const express = require("express");
 
 const {
     createJob,
+    predictCategory,
     getMyJobs,
     getMyWorkerJobs,
     getJobDetails,
@@ -12,7 +13,6 @@ const {
     arriveJob,
     verifyJobOTP,
     setFinalPrice,
-    makePayment,
     completeJob,
     rateWorker,
     cancelJob,
@@ -22,6 +22,8 @@ const {
 const {
     getWorkerJobDetails
 } = require("../controllers/workerJobController");
+const { makePayment, confirmPaymentReceipt, disputePayment, getInvoice } = require("../controllers/paymentController");
+const { getJobMessages, postJobMessage, markJobMessagesRead } = require("../controllers/chatController");
 
 const {
     protect,
@@ -29,6 +31,7 @@ const {
 } = require("../middleware/authMiddleware");
 
 const router = express.Router();
+const { jobCreateLimiter, otpLimiter } = require("../middleware/rateLimit");
 
 
 // ======================================================
@@ -38,11 +41,19 @@ const router = express.Router();
 // Create a new job
 router.post(
     "/",
+    jobCreateLimiter,
     protect,
     authorize("customer"),
     createJob
 );
 
+
+router.post("/predict-category", protect, authorize("customer"), predictCategory);
+
+// In-app chat (customer + assigned worker; admin read-only)
+router.get("/:jobId/messages", protect, getJobMessages);
+router.post("/:jobId/messages", protect, authorize("customer", "worker"), postJobMessage);
+router.patch("/:jobId/messages/read", protect, authorize("customer", "worker"), markJobMessagesRead);
 
 // Get logged-in customer's jobs
 router.get(
@@ -137,6 +148,7 @@ router.patch(
 // Verify customer's OTP
 router.patch(
     "/:jobId/verify-otp",
+    otpLimiter,
     protect,
     authorize("worker"),
     verifyJobOTP
@@ -162,16 +174,13 @@ router.patch(
 
 
 // ======================================================
-// CUSTOMER PAYMENT
-// MINI PROJECT = MOCK PAYMENT
+// PAYMENT (cash / UPI-direct, worker confirms receipt)
 // ======================================================
 
-router.patch(
-    "/:jobId/payment",
-    protect,
-    authorize("customer"),
-    makePayment
-);
+router.patch("/:jobId/payment", protect, authorize("customer"), makePayment);
+router.patch("/:jobId/payment/confirm", protect, authorize("worker"), confirmPaymentReceipt);
+router.patch("/:jobId/payment/dispute", protect, authorize("worker"), disputePayment);
+router.get("/:jobId/invoice", protect, getInvoice);
 
 
 // ======================================================

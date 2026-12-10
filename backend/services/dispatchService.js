@@ -4,6 +4,8 @@ const Worker = require("../models/Worker");
 const { calculateDistance } = require("./locationService");
 const { getRequiredSkill } = require("../utils/skillMap");
 const { createNotification } = require("./notificationService");
+const { emitToUser, emitJobStatus } = require("../realtime/socket");
+const { getServiceArea, distanceFromCenterKm } = require("./serviceAreaService");
 
 const DISPATCH_TIMEOUT_MS = 30 * 1000;
 const DISPATCH_RADII = [3, 5, 8];
@@ -32,15 +34,20 @@ const matchesSkill = (worker, job) => {
 };
 
 const getEligibleWorkers = async (job) => {
+    const area = await getServiceArea();
+    const jobDistance = distanceFromCenterKm(area, job.location?.latitude, job.location?.longitude);
+    if (!area.isActive || jobDistance === null || jobDistance > area.radiusKm) return [];
     const workers = await Worker.find({
         isAvailable: true,
         isBlocked: { $ne: true },
+        verificationStatus: "approved",
     }).select("location skills isAvailable");
 
     return workers
         .filter((worker) =>
             matchesSkill(worker, job) &&
             validCoordinates(worker.location) &&
+            distanceFromCenterKm(area, worker.location.latitude, worker.location.longitude) <= area.radiusKm &&
             validCoordinates(job.location)
         )
         .map((worker) => ({
@@ -107,6 +114,31 @@ const dispatchJob = async (job, notify = createNotification) => {
             message: `${job.title} is ${entry.distance.toFixed(1)} km away. Accept within 30 seconds.`,
             job: job._id,
         });
+
+        emitToUser("worker", entry.worker._id, "dispatch:request", {
+            jobId: String(job._id),
+            title: job.title,
+            category: job.category,
+            requiredSkill: job.requiredSkill,
+            area: job.area,
+            city: job.city,
+            distance: Number(entry.distance.toFixed(2)),
+            radiusRound,
+            expiresAt: expiresAt.toISOString(),
+            estimatedMinPrice: job.estimatedMinPrice,
+            estimatedMaxPrice: job.estimatedMaxPrice,
+        });
+    }
+
+    if (dispatches.length > 0) {
+        // 30s me koi accept na kare to agla radius round khud chalega
+        // aur customer ko socket par live status milega.
+        const timer = setTimeout(() => {
+            expireAndFinalizeDispatches(job._id).catch((error) =>
+                console.error("Dispatch expiry error:", error.message)
+            );
+        }, DISPATCH_TIMEOUT_MS + 1000);
+        if (typeof timer.unref === "function") timer.unref();
     }
 
     return { dispatches, radiusRound };
@@ -114,6 +146,11 @@ const dispatchJob = async (job, notify = createNotification) => {
 
 const expireDispatches = async (jobId) => {
     const now = new Date();
+    const expiring = await JobDispatch.find({
+        job: jobId,
+        status: "pending",
+        expiresAt: { $lte: now },
+    }).select("worker");
     await JobDispatch.updateMany(
         {
             job: jobId,
@@ -124,6 +161,13 @@ const expireDispatches = async (jobId) => {
             $set: { status: "expired", respondedAt: now },
         }
     );
+
+    for (const record of expiring) {
+        emitToUser("worker", record.worker, "dispatch:cancelled", {
+            jobId: String(jobId),
+            reason: "expired",
+        });
+    }
 
     return JobDispatch.find({ job: jobId });
 };
@@ -150,6 +194,10 @@ const expireAndFinalizeDispatches = async (jobId) => {
                 : "no_worker_found";
 
             await job.save();
+            emitJobStatus(job, {
+                radiusRound: nextRound.radiusRound,
+                dispatchCount: nextRound.dispatches.length,
+            });
         }
     }
 
@@ -177,6 +225,12 @@ const acceptDispatch = async (jobId, workerId) => {
         { new: true }
     );
 
+    const others = await JobDispatch.find({
+        job: jobId,
+        worker: { $ne: workerId },
+        status: "pending",
+    }).select("worker");
+
     await JobDispatch.updateMany(
         {
             job: jobId,
@@ -185,6 +239,13 @@ const acceptDispatch = async (jobId, workerId) => {
         },
         { $set: { status: "cancelled", respondedAt: new Date() } }
     );
+
+    for (const other of others) {
+        emitToUser("worker", other.worker, "dispatch:cancelled", {
+            jobId: String(jobId),
+            reason: "assigned_to_another_worker",
+        });
+    }
 };
 
 module.exports = {

@@ -15,6 +15,8 @@ const {
     authorize
 } = require("../middleware/authMiddleware");
 
+const { uploadWorkerDocument, getMyWorkerDocument } = require("../controllers/workerDocumentController");
+const { uploadLimiter } = require("../middleware/rateLimit");
 const router = express.Router();
 
 
@@ -96,5 +98,8 @@ router.get(
     searchWorkerJobs
 );
 
+
+router.post("/documents/:type", protect, authorize("worker"), uploadLimiter, uploadWorkerDocument);
+router.get("/documents/:type", protect, authorize("worker"), getMyWorkerDocument);
 
 module.exports = router;
