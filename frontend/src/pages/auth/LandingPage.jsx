@@ -1,5 +1,5 @@
 import { ArrowRight, MapPin, ShieldCheck, Users } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 function LandingPage() {
   const navigate = useNavigate();
@@ -32,9 +32,9 @@ function LandingPage() {
           </div>
 
           <h2>
-            Kaam bhi local,
+            Local work,
             <br />
-            <span>worker bhi local.</span>
+            <span>local workers.</span>
           </h2>
 
           <p>
@@ -58,6 +58,14 @@ function LandingPage() {
             >
               Login
             </button>
+          </div>
+
+          <div className="nx-hero-badges" aria-label="Popular services">
+            <span>🔧 Plumbing</span>
+            <span>⚡ Electrical</span>
+            <span>🪚 Carpentry</span>
+            <span>🎨 Painting</span>
+            <span>❄️ AC Repair</span>
           </div>
         </div>
 
@@ -123,6 +131,15 @@ function LandingPage() {
           </div>
         </div>
       </section>
+
+      <footer className="nx-landing-footer">
+        <span>© {new Date().getFullYear()} NexServe</span>
+        <nav aria-label="Legal">
+          <Link to="/privacy">Privacy Policy</Link>
+          <Link to="/terms">Terms of Service</Link>
+          <Link to="/refund-policy">Refund &amp; Cancellation</Link>
+        </nav>
+      </footer>
     </main>
   );
 }

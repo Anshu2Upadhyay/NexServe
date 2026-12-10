@@ -1,396 +1,132 @@
-import {
-  CheckCircle2,
-  Clock3,
-  Eye,
-  FileCheck2,
-  Search,
-  ShieldCheck,
-  UserRound,
-  XCircle,
-} from "lucide-react";
 import { useMemo, useState } from "react";
+import { Check, Eye, Search, X } from "lucide-react";
+import AppShell from "../../components/layout/AppShell";
+import {EmptyState, ErrorState, LoadingState, StatusPill} from "../../components/ui/PageState";
+import { formatDate } from "../../utils/format";
+import { useApiData } from "../../hooks/useApiData";
+import { apiFetch, API_BASE_URL } from "../../services/api";
 
-import Navbar from "../../components/layout/Navbar";
-import Sidebar from "../../components/layout/Sidebar";
+const FILTERS = [
+  { label: "Pending", value: "pending" },
+  { label: "Approved", value: "approved" },
+  { label: "Rejected", value: "rejected" },
+  { label: "All", value: "" },
+];
 
-const WorkerVerification = () => {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function WorkerVerification() {
+  const [filter, setFilter] = useState("pending");
+  const path = filter ? `/admin/worker-verifications?status=${filter}` : "/admin/worker-verifications";
+  const { loading, error, data, reload } = useApiData(path);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("Pending");
+  const [busyId, setBusyId] = useState("");
+  const [notice, setNotice] = useState("");
 
-  const [workers, setWorkers] = useState([
-    {
-      id: "WRK1001",
-      name: "Amit Sharma",
-      phone: "9876543213",
-      skill: "Plumber",
-      location: "Pipraich, Gorakhpur",
-      experience: "6 years",
-      status: "Approved",
-      documents: "Verified",
-      applied: "28 Aug 2026",
-    },
-    {
-      id: "WRK1002",
-      name: "Ravi Kumar",
-      phone: "9876543221",
-      skill: "Electrician",
-      location: "Gorakhpur",
-      experience: "4 years",
-      status: "Pending",
-      documents: "Submitted",
-      applied: "27 Aug 2026",
-    },
-    {
-      id: "WRK1003",
-      name: "Suresh Yadav",
-      phone: "9876543234",
-      skill: "Plumber",
-      location: "Gorakhpur",
-      experience: "7 years",
-      status: "Approved",
-      documents: "Verified",
-      applied: "25 Aug 2026",
-    },
-    {
-      id: "WRK1004",
-      name: "Deepak Singh",
-      phone: "9876543240",
-      skill: "AC Technician",
-      location: "Gorakhpur",
-      experience: "5 years",
-      status: "Pending",
-      documents: "Submitted",
-      applied: "24 Aug 2026",
-    },
-    {
-      id: "WRK1005",
-      name: "Vikas Singh",
-      phone: "9876543248",
-      skill: "Carpenter",
-      location: "Pipraich",
-      experience: "3 years",
-      status: "Rejected",
-      documents: "Incomplete",
-      applied: "22 Aug 2026",
-    },
-  ]);
-
-  const filteredWorkers = useMemo(() => {
-    return workers.filter((worker) => {
-      const matchesSearch =
-        worker.name
-          .toLowerCase()
-          .includes(search.toLowerCase()) ||
-        worker.phone.includes(search) ||
-        worker.skill
-          .toLowerCase()
-          .includes(search.toLowerCase()) ||
-        worker.id
-          .toLowerCase()
-          .includes(search.toLowerCase());
-
-      const matchesFilter =
-        filter === "All" ||
-        worker.status === filter;
-
-      return matchesSearch && matchesFilter;
-    });
-  }, [workers, search, filter]);
-
-  const updateWorkerStatus = (id, status) => {
-    setWorkers((previous) =>
-      previous.map((worker) =>
-        worker.id === id
-          ? {
-              ...worker,
-              status,
-              documents:
-                status === "Approved"
-                  ? "Verified"
-                  : worker.documents,
-            }
-          : worker
+  const workers = useMemo(() => {
+    const list = data?.workers || [];
+    const q = search.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((w) =>
+      [w.name, w.email, w.phone, w.city, ...(w.skills || [])].some((v) =>
+        String(v || "").toLowerCase().includes(q)
       )
     );
+  }, [data, search]);
+
+  const viewDocument = async (worker, type) => {
+    try {
+      const token = localStorage.getItem("nexserve_token");
+      const response = await fetch(`${API_BASE_URL}/admin/worker-verifications/${worker.id}/documents/${type}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!response.ok) throw new Error("Document could not be loaded.");
+      const url = URL.createObjectURL(await response.blob());
+      window.open(url, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) { setNotice(err.message); }
   };
 
-  const pending = workers.filter(
-    (worker) => worker.status === "Pending"
-  ).length;
-
-  const approved = workers.filter(
-    (worker) => worker.status === "Approved"
-  ).length;
-
-  const rejected = workers.filter(
-    (worker) => worker.status === "Rejected"
-  ).length;
+  const review = async (worker, status) => {
+    setBusyId(worker.id);
+    setNotice("");
+    try {
+      await apiFetch(`/admin/worker-verifications/${worker.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      setNotice(`${worker.name} ${status === "approved" ? "approved — they can now receive jobs" : "rejected"}.`);
+      reload();
+    } catch (err) {
+      setNotice(err.message);
+    } finally {
+      setBusyId("");
+    }
+  };
 
   return (
-    <div className="app-layout">
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-      />
-
-      <div className="main-area">
-        <Navbar
-          onMenuClick={() => setSidebarOpen(true)}
-        />
-
-        <main className="dashboard-content">
-          <section className="page-heading-row">
-            <div>
-              <span className="page-eyebrow">
-                ADMIN PANEL
-              </span>
-
-              <h1>Worker Verification</h1>
-
-              <p>
-                Review worker applications and verify
-                their professional information.
-              </p>
-            </div>
-
-            <div className="verification-status">
-              <ShieldCheck size={15} />
-              Verification Center
-            </div>
-          </section>
-
-          <section className="verification-summary-grid">
-            <div className="verification-summary-card pending">
-              <div className="verification-summary-icon">
-                <Clock3 size={19} />
-              </div>
-
-              <div>
-                <span>Pending Review</span>
-                <strong>{pending}</strong>
-              </div>
-            </div>
-
-            <div className="verification-summary-card approved">
-              <div className="verification-summary-icon">
-                <CheckCircle2 size={19} />
-              </div>
-
-              <div>
-                <span>Approved Workers</span>
-                <strong>{approved}</strong>
-              </div>
-            </div>
-
-            <div className="verification-summary-card rejected">
-              <div className="verification-summary-icon">
-                <XCircle size={19} />
-              </div>
-
-              <div>
-                <span>Rejected</span>
-                <strong>{rejected}</strong>
-              </div>
-            </div>
-
-            <div className="verification-summary-card total">
-              <div className="verification-summary-icon">
-                <UserRound size={19} />
-              </div>
-
-              <div>
-                <span>Total Applications</span>
-                <strong>{workers.length}</strong>
-              </div>
-            </div>
-          </section>
-
-          <section className="verification-panel">
-            <div className="verification-toolbar">
-              <div className="verification-search">
-                <Search size={15} />
-
-                <input
-                  type="text"
-                  placeholder="Search worker, skill, phone or ID..."
-                  value={search}
-                  onChange={(event) =>
-                    setSearch(event.target.value)
-                  }
-                />
-              </div>
-
-              <div className="verification-filters">
-                {[
-                  "All",
-                  "Pending",
-                  "Approved",
-                  "Rejected",
-                ].map((item) => (
-                  <button
-                    type="button"
-                    key={item}
-                    className={
-                      filter === item ? "active" : ""
-                    }
-                    onClick={() => setFilter(item)}
-                  >
-                    {item}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="verification-table-wrapper">
-              <div className="verification-table-head">
-                <span>WORKER</span>
-                <span>SERVICE</span>
-                <span>LOCATION</span>
-                <span>DOCUMENTS</span>
-                <span>STATUS</span>
-                <span>ACTION</span>
-              </div>
-
-              {filteredWorkers.length === 0 ? (
-                <div className="verification-empty">
-                  <Search size={24} />
-
-                  <strong>
-                    No workers found
-                  </strong>
-
-                  <span>
-                    Try another search or filter.
-                  </span>
-                </div>
-              ) : (
-                filteredWorkers.map((worker) => (
-                  <div
-                    className="verification-table-row"
-                    key={worker.id}
-                  >
-                    <div className="verification-worker">
-                      <div className="verification-avatar">
-                        {worker.name.charAt(0)}
-                      </div>
-
-                      <div>
-                        <strong>{worker.name}</strong>
-
-                        <span>{worker.id}</span>
-
-                        <small>
-                          {worker.experience} experience
-                        </small>
-                      </div>
-                    </div>
-
-                    <div className="verification-service">
-                      <strong>{worker.skill}</strong>
-
-                      <span>{worker.phone}</span>
-                    </div>
-
-                    <span className="verification-location">
-                      {worker.location}
-                    </span>
-
-                    <span
-                      className={`document-status ${worker.documents
-                        .toLowerCase()
-                        .replace(" ", "-")}`}
-                    >
-                      <FileCheck2 size={11} />
-                      {worker.documents}
-                    </span>
-
-                    <span
-                      className={`verification-worker-status ${worker.status.toLowerCase()}`}
-                    >
-                      {worker.status}
-                    </span>
-
-                    <div className="verification-actions">
-                      <button
-                        type="button"
-                        className="view-worker-btn"
-                        title="View details"
-                        onClick={() =>
-                          alert(
-                            `${worker.name}\n${worker.skill}\n${worker.location}\n${worker.experience}`
-                          )
-                        }
-                      >
-                        <Eye size={13} />
-                      </button>
-
-                      {worker.status === "Pending" && (
-                        <>
-                          <button
-                            type="button"
-                            className="approve-worker-btn"
-                            onClick={() =>
-                              updateWorkerStatus(
-                                worker.id,
-                                "Approved"
-                              )
-                            }
-                          >
-                            Approve
-                          </button>
-
-                          <button
-                            type="button"
-                            className="reject-worker-btn"
-                            onClick={() =>
-                              updateWorkerStatus(
-                                worker.id,
-                                "Rejected"
-                              )
-                            }
-                          >
-                            Reject
-                          </button>
-                        </>
-                      )}
-
-                      {worker.status === "Rejected" && (
-                        <button
-                          type="button"
-                          className="approve-worker-btn"
-                          onClick={() =>
-                            updateWorkerStatus(
-                              worker.id,
-                              "Approved"
-                            )
-                          }
-                        >
-                          Approve
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div className="verification-footer">
-              <span>
-                Showing {filteredWorkers.length} of{" "}
-                {workers.length} applications
-              </span>
-
-              <span>
-                Document verification will be connected
-                to the backend later.
-              </span>
-            </div>
-          </section>
-        </main>
+    <AppShell
+      eyebrow="Admin"
+      title="Worker Verification"
+      subtitle="Only approved workers receive jobs. Review their profile and documents before approving."
+    >
+      <div className="nx-toolbar">
+        <label className="nx-search">
+          <Search size={18} />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search worker, skill, phone or city" />
+        </label>
+        <div className="nx-chips">
+          {FILTERS.map((f) => (
+            <button key={f.label} type="button" className={`nx-chip ${filter === f.value ? "active" : ""}`} onClick={() => setFilter(f.value)}>
+              {f.label}
+            </button>
+          ))}
+        </div>
       </div>
-    </div>
+      {notice ? <div className="nx-banner nx-banner-ok">{notice}</div> : null}
+      <section className="nx-card">
+        {loading ? <LoadingState label="Loading workers..." /> : error ? (
+          <ErrorState message={error} onRetry={reload} />
+        ) : workers.length === 0 ? (
+          <EmptyState
+            title={filter === "pending" ? "No pending workers" : "No workers in this list"}
+            message={filter === "pending" ? "All workers have been reviewed." : "Try another filter."}
+          />
+        ) : (
+          <div className="nx-list">
+            {workers.map((w) => (
+              <div className="nx-row" key={w.id}>
+                <div className="nx-avatar">{(w.name || "W").charAt(0).toUpperCase()}</div>
+                <div className="nx-row-main">
+                  <strong>{w.name}</strong>
+                  <small>{(w.skills || []).join(", ") || "No skill listed"} · {w.experience || 0} years of experience</small>
+                  <small>{w.city}{w.area ? `, ${w.area}` : ""} · {w.phone} · Joined {formatDate(w.joined)}</small>
+                  <small>
+                    Profile photo: {w.documents?.profilePhoto?.uploaded ? "Uploaded" : "Missing"} · Identity document: {w.documents?.identityDocument?.uploaded ? "Uploaded" : "Missing"}
+                  </small>
+                  <div className="nx-actions" style={{ justifyContent: "flex-start" }}>
+                    {w.documents?.profilePhoto?.uploaded && (
+                      <button type="button" className="nx-btn nx-btn-ghost" onClick={() => viewDocument(w, "profile-photo")}><Eye size={16} /> View photo</button>
+                    )}
+                    {w.documents?.identityDocument?.uploaded && (
+                      <button type="button" className="nx-btn nx-btn-ghost" onClick={() => viewDocument(w, "identity-document")}><Eye size={16} /> View ID</button>
+                    )}
+                    {w.verificationStatus !== "approved" ? (
+                      <button type="button" className="nx-btn nx-btn-primary" disabled={busyId === w.id} onClick={() => review(w, "approved")}>
+                        <Check size={16} /> Approve
+                      </button>
+                    ) : null}
+                    {w.verificationStatus !== "rejected" ? (
+                      <button type="button" className="nx-btn nx-btn-danger" disabled={busyId === w.id} onClick={() => review(w, "rejected")}>
+                        <X size={16} /> Reject
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="nx-row-side"><StatusPill value={w.verificationStatus} /></div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </AppShell>
   );
-};
-
-export default WorkerVerification;
+}
